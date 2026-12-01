@@ -1323,7 +1323,7 @@ router.post('/multi', checkRole(['admin']), async (req, res) => {
  *                 example: ["/dev/sdb", "/dev/sdc"]
  *               filesystem:
  *                 type: string
- *                 description: Filesystem to format individual devices with
+ *                 description: Filesystem to format individual devices with. When format is not true, every data and parity device must already be formatted with exactly this filesystem, mixed filesystems are rejected
  *                 enum: [ext4, xfs, btrfs]
  *                 default: xfs
  *                 example: xfs

@@ -8548,7 +8548,7 @@ class PoolsService {
    * Create a MergerFS pool with optional SnapRAID support
    * @param {string} name - Pool name
    * @param {string[]} devices - Array of device paths for data
-   * @param {string} filesystem - Filesystem to use for formatting (if needed)
+   * @param {string} filesystem - Filesystem to use for formatting (if needed), must match existing filesystems when format is not true
    * @param {Object} options - Additional options including snapraid device
    */
   async createMergerFSPool(name, devices, filesystem = 'xfs', options = {}) {
@@ -8684,6 +8684,22 @@ class PoolsService {
         strategy.getOperationalDevicePath(d)
       );
 
+      // Import mode: every data device must already carry the requested filesystem (inside
+      // the LUKS mapper for encrypted pools), a mixed pool would be persisted and mounted
+      // with the wrong filesystem type
+      if (options.format !== true) {
+        for (let i = 0; i < actualDevices.length; i++) {
+          const importedInfo = await this.checkDeviceFilesystem(actualDevices[i]);
+          const deviceName = preparedDataDevices[i].physicalDevice || actualDevices[i];
+          if (!importedInfo.isFormatted || ['dos', 'gpt', 'mbr'].includes(importedInfo.filesystem)) {
+            throw new Error(`Device ${deviceName} has no usable filesystem. Use format: true to create partition and format.`);
+          }
+          if (importedInfo.filesystem !== filesystem) {
+            throw new Error(`Device ${deviceName} has filesystem ${importedInfo.filesystem}, but ${filesystem} was requested. Use format: true to reformat.`);
+          }
+        }
+      }
+
       // Process each SnapRAID device
       const preparedSnapraidDevices = [];
       for (let snapraidIndex = 0; snapraidIndex < snapraidDevices.length; snapraidIndex++) {
@@ -8717,8 +8733,8 @@ class PoolsService {
           }
         }
 
-        // Validate SnapRAID filesystem BEFORE encryption (for format=false)
-        if (options.format === false) {
+        // Validate SnapRAID filesystem BEFORE encryption (for import mode)
+        if (options.format !== true) {
           const snapraidMountStatus = await this._isDeviceMounted(preparedSnapraidDevice);
           if (snapraidMountStatus.isMounted) {
             throw new Error(`SnapRAID device ${preparedSnapraidDevice} is already mounted at ${snapraidMountStatus.mountPoint}. Please unmount it first before creating a pool.`);
