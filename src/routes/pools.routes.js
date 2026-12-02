@@ -755,6 +755,13 @@ router.patch('/:id/comment', checkRole(['admin']), async (req, res) => {
  *                 sync:
  *                   enabled: true
  *                   schedule: "0 4 * * *"
+ *                   stop_applications: false
+ *                   check:
+ *                     enabled: true
+ *                     schedule: "0 0 * * SUN"
+ *                   scrub:
+ *                     enabled: true
+ *                     schedule: "0 4 * * WED"
  *                 spindown:
  *                   data_devices:
  *                     - slot: 1
@@ -814,6 +821,22 @@ router.patch('/:id/comment', checkRole(['admin']), async (req, res) => {
  *               sync.schedule:
  *                 type: string
  *                 description: SnapRAID sync cron schedule (dot-notation example)
+ *               sync.stop_applications:
+ *                 type: boolean
+ *                 default: false
+ *                 description: Stop all running Docker containers, LXC containers and VMs before a SnapRAID sync starts and restart them after it completes (MergerFS pools with parity)
+ *               sync.check.enabled:
+ *                 type: boolean
+ *                 description: Enable scheduled SnapRAID check (dot-notation example)
+ *               sync.check.schedule:
+ *                 type: string
+ *                 description: SnapRAID check cron schedule (dot-notation example)
+ *               sync.scrub.enabled:
+ *                 type: boolean
+ *                 description: Enable scheduled SnapRAID scrub (dot-notation example)
+ *               sync.scrub.schedule:
+ *                 type: string
+ *                 description: SnapRAID scrub cron schedule (dot-notation example)
  *               usage_alert.warning:
  *                 type: integer
  *                 description: "Usage warning threshold in percent (default 70). 0 disables the warning level."

@@ -116,6 +116,12 @@ class PoolsService {
     // Initialize NonRAID monitor on startup (check if operation is already running)
     this._initNonRaidMonitor();
 
+    // Restore applications that were left stopped by an interrupted SnapRAID sync
+    if (!PoolsService._syncAppsRestoreStarted) {
+      PoolsService._syncAppsRestoreStarted = true;
+      this._restoreInterruptedSyncApps();
+    }
+
     // Initialize BTRFS monitors on startup (singleton pattern)
     if (!PoolsService._btrfsMonitorsInitialized) {
       this._initBtrfsScrubMonitor();
@@ -2862,6 +2868,152 @@ class PoolsService {
   }
 
   /**
+   * Path of the application state file used to stop/restore workloads around a SnapRAID sync
+   * @param {string} poolName - Pool name
+   * @returns {string} State file path
+   * @private
+   */
+  _snapraidAppsStateFile(poolName) {
+    return path.join('/var/mos/snapraid', `${poolName}.apps.json`);
+  }
+
+  /**
+   * Stop all running applications (Docker/LXC/VMs) before a SnapRAID sync.
+   * Only acts when the pool config has sync.stop_applications enabled, otherwise
+   * returns immediately without writing a state file. Running workloads are
+   * recorded to /var/mos/snapraid/<pool>.apps.json and stopped in parallel.
+   * @param {string} poolName - Pool name
+   * @returns {Promise<Object>} - What was stopped
+   */
+  async stopApplicationsForSync(poolName) {
+    const pools = await this._readPools();
+    const pool = pools.find(p => p.name === poolName);
+
+    if (!pool || pool.config?.sync?.stop_applications !== true) {
+      return { stopped: false, reason: 'stop_applications not enabled' };
+    }
+
+    const [docker, lxc, vms] = await Promise.all([
+      this._runningApplicationNames('docker'),
+      this._runningApplicationNames('lxc'),
+      this._runningApplicationNames('vm')
+    ]);
+
+    if (docker.length + lxc.length + vms.length === 0) {
+      return { stopped: false, reason: 'no running applications' };
+    }
+
+    const state = { docker, lxc, vms, timestamp: new Date().toISOString() };
+
+    await fs.mkdir(path.dirname(this._snapraidAppsStateFile(poolName)), { recursive: true });
+    await fs.writeFile(this._snapraidAppsStateFile(poolName), JSON.stringify(state, null, 2), 'utf8');
+
+    const tasks = [
+      ...docker.map(n => execPromise(`docker stop ${n}`).catch(() => {})),
+      ...lxc.map(n => require('./lxc.service').stopContainer(n).catch(() => {})),
+      ...vms.map(n => this._stopVmWithTimeout(n).catch(() => {}))
+    ];
+    await Promise.allSettled(tasks);
+
+    return { stopped: true, docker, lxc, vms };
+  }
+
+  /**
+   * Restart the applications recorded by stopApplicationsForSync() and remove the state file.
+   * No-op when no state file exists (e.g. stop_applications was disabled).
+   * @param {string} poolName - Pool name
+   * @returns {Promise<Object>} - What was restored
+   */
+  async restoreApplicationsAfterSync(poolName) {
+    const stateFile = this._snapraidAppsStateFile(poolName);
+
+    let state;
+    try {
+      state = JSON.parse(await fs.readFile(stateFile, 'utf8'));
+    } catch (error) {
+      return { restored: false };
+    }
+
+    const tasks = [
+      ...(state.docker || []).map(n => execPromise(`docker start ${n}`).catch(() => {})),
+      ...(state.lxc || []).map(n => require('./lxc.service').startContainer(n).catch(() => {})),
+      ...(state.vms || []).map(n => require('./vm.service').startVm(n).catch(() => {}))
+    ];
+    await Promise.allSettled(tasks);
+
+    await fs.rm(stateFile, { force: true }).catch(() => {});
+    return { restored: true, state };
+  }
+
+  /**
+   * Names of currently running workloads of the given type
+   * @param {string} type - 'docker', 'lxc' or 'vm'
+   * @returns {Promise<string[]>}
+   * @private
+   */
+  async _runningApplicationNames(type) {
+    const commands = {
+      docker: 'docker ps --format "{{.Names}}" --filter "status=running"',
+      lxc: 'lxc-ls --running -1',
+      vm: 'virsh list --name'
+    };
+    try {
+      const { stdout } = await execPromise(commands[type], { timeout: 10000 });
+      return stdout.trim().split('\n').map(name => name.trim()).filter(Boolean);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /**
+   * Gracefully shut down a VM, force-killing it via virsh destroy when it is
+   * still running after the timeout. Some VMs do not react to virsh shutdown.
+   * @param {string} vmName - VM name
+   * @param {number} timeoutMs - Seconds to wait for graceful shutdown
+   * @private
+   */
+  async _stopVmWithTimeout(vmName, timeoutMs = 15000) {
+    const vmService = require('./vm.service');
+    await vmService.stopVm(vmName).catch(() => {});
+
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (!(await this._runningApplicationNames('vm')).includes(vmName)) {
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+
+    await vmService.killVm(vmName).catch(() => {});
+  }
+
+  /**
+   * On API startup, restore applications that were stopped for a SnapRAID sync
+   * but never restarted (e.g. crash or reboot during the operation).
+   * Only considers state files whose pool has no active SnapRAID socket.
+   * @private
+   */
+  async _restoreInterruptedSyncApps() {
+    try {
+      const files = await fs.readdir('/var/mos/snapraid').catch(() => []);
+      for (const file of files) {
+        if (!file.endsWith('.apps.json')) continue;
+        const poolName = file.replace(/\.apps\.json$/, '');
+        try {
+          await fs.access(`/run/snapraid/${poolName}.socket`);
+          continue; // operation still running, mos-snapraid will restore
+        } catch (_) {}
+        const result = await this.restoreApplicationsAfterSync(poolName);
+        if (result.restored) {
+          console.log(`Restored applications stopped for SnapRAID sync of pool '${poolName}'`);
+        }
+      }
+    } catch (error) {
+      console.error(`Error restoring applications after interrupted SnapRAID sync: ${error.message}`);
+    }
+  }
+
+  /**
    * Parse SnapRAID progress from socket file output
    * @param {string} socketPath - Path to socket file
    * @param {Object} user - User object with byte_format preference
@@ -2997,7 +3149,8 @@ class PoolsService {
   }
 
   /**
-   * Ensure that scrub configuration exists in pool config for MergerFS pools with parity
+   * Ensure that scrub configuration and sync application defaults exist in pool
+   * config for MergerFS pools with parity
    * @param {Object} pool - Pool object
    * @returns {boolean} - Whether the pool was modified
    * @private
@@ -3018,16 +3171,24 @@ class PoolsService {
       return false; // No sync config, scrub shouldn't be added
     }
 
+    let modified = false;
+
     // Check if scrub config is missing within sync
     if (!pool.config.sync.scrub) {
       pool.config.sync.scrub = {
         enabled: false,
         schedule: "0 4 * * WED"
       };
-      return true;
+      modified = true;
     }
 
-    return false;
+    // Stop running applications (Docker/LXC/VMs) around a scheduled or manual sync
+    if (pool.config.sync.stop_applications === undefined) {
+      pool.config.sync.stop_applications = false;
+      modified = true;
+    }
+
+    return modified;
   }
 
   /**
@@ -11154,7 +11315,8 @@ class PoolsService {
           scrub: {
             enabled: false,
             schedule: "0 4 * * WED"
-          }
+          },
+          stop_applications: false
         };
       }
 
