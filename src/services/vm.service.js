@@ -1129,7 +1129,7 @@ class VmService {
       name,
       uuid = null,
       memory = 1024,
-      cpus = 1,
+      cpus,
       cpuPins = null,
       hugepages = false,
       platform = 'q35',
@@ -1158,16 +1158,17 @@ class VmService {
     const hostCoreCount = os.cpus().length;
     const hasCpuPins = cpuPins && Array.isArray(cpuPins) && cpuPins.length > 0;
 
-    // Auto-calculate cpus from cpuPins if provided
-    // For TCG without explicit pins: use all host cores for best emulation performance
-    let effectiveCpus;
-    if (hasCpuPins) {
-      effectiveCpus = cpuPins.length;
-    } else if (domainType === 'qemu') {
-      effectiveCpus = cpus > 1 ? cpus : hostCoreCount;
-    } else {
-      effectiveCpus = cpus;
+    // vCPU count is mandatory on every arch - libvirt requires at least one vCPU
+    if (cpus === undefined || cpus === null) {
+      throw new Error('cpus is required and must be an integer >= 1');
     }
+    const requestedCpus = Number(cpus);
+    if (!Number.isInteger(requestedCpus) || requestedCpus < 1) {
+      throw new Error(`Invalid cpus value "${cpus}". cpus must be an integer >= 1`);
+    }
+
+    // Auto-calculate cpus from cpuPins if provided
+    const effectiveCpus = hasCpuPins ? cpuPins.length : requestedCpus;
 
     // Validate boot_order - check for duplicates across disks and cdroms
     const bootOrders = [];

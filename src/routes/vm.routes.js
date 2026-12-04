@@ -982,6 +982,7 @@ router.get('/binfmt_architectures', async (req, res) => {
  *             type: object
  *             required:
  *               - name
+ *               - cpus
  *             properties:
  *               name:
  *                 type: string
@@ -1003,8 +1004,8 @@ router.get('/binfmt_architectures', async (req, res) => {
  *                 default: 1024
  *               cpus:
  *                 type: integer
- *                 description: Number of vCPUs
- *                 default: 1
+ *                 description: Number of vCPUs. Required on all architectures - missing, 0, negative and non-integer values are rejected
+ *                 minimum: 1
  *               cpuPins:
  *                 type: array
  *                 description: Host CPU cores to pin each vCPU to (e.g., [0, 10, 2, 12] pins vCPU0->core0, vCPU1->core10, etc.)
@@ -1524,6 +1525,8 @@ router.get('/machines/:name/config', async (req, res) => {
  *                 type: integer
  *               cpus:
  *                 type: integer
+ *                 description: Number of vCPUs. Optional, current value is kept when omitted - 0, negative and non-integer values are rejected
+ *                 minimum: 1
  *               hugepages:
  *                 type: boolean
  *                 description: Use hugepages for this VM's memory
