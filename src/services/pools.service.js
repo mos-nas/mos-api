@@ -3468,7 +3468,7 @@ class PoolsService {
       if (newPool.automount) {
         try {
           const deviceToMount = operationalDevices[0];
-          await this.mountDevice(deviceToMount, mountPoint, { mountOptions: `device=${deviceToMount}` });
+          await this.mountDevice(deviceToMount, mountPoint, { mountOptions: `device=${deviceToMount},discard` });
           await this._updateBtrfsDevicePathsInPool(newPool, mountPoint);
         } catch (mountError) {
           console.warn(`Automount failed for pool ${name}: ${mountError.message}`);
@@ -4945,7 +4945,7 @@ class PoolsService {
       }
 
       // Prepare mount options
-      let mountOptions = '';
+      let mountOptions = '-o discard';
       if (options.mountOptions) {
         mountOptions = `-o ${options.mountOptions}`;
       }
