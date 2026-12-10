@@ -400,60 +400,122 @@ class DockerComposeService {
   }
 
   /**
-   * Get actual container names after stack deployment (including stopped containers)
+   * List all containers (running and stopped) with their stack-relevant labels
+   * in a single Docker call
+   * @returns {Promise<Array<{name: string, stackLabel: string, project: string, workingDir: string}>>} Container info
+   */
+  async _getAllContainers() {
+    try {
+      const format = '{{.Names}}\t{{index .Labels "mos.stack.name"}}\t{{index .Labels "com.docker.compose.project"}}\t{{index .Labels "com.docker.compose.project.working_dir"}}';
+      const { stdout } = await execPromise(`docker ps -a --format '${format}'`);
+      return stdout.trim().split('\n').filter(line => line.trim()).map(line => {
+        const [name, stackLabel, project, workingDir] = line.split('\t');
+        return {
+          name: (name || '').trim(),
+          stackLabel: (stackLabel || '').trim(),
+          project: (project || '').trim(),
+          workingDir: (workingDir || '').trim()
+        };
+      }).filter(c => c.name);
+    } catch (error) {
+      console.warn(`Failed to list containers: ${error.message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Possible compose project names derived from a working directory
+   * (compose v2 replaces invalid characters with underscores, compose v1 strips them)
+   * @param {string} workingPath - Working directory path
+   * @returns {Array<string>} Possible project names
+   */
+  _composeProjectNames(workingPath) {
+    const base = path.basename(workingPath).toLowerCase();
+    return [...new Set([base.replace(/[^a-z0-9_]/g, ''), base.replace(/[^a-z0-9_]/g, '_')])];
+  }
+
+  /**
+   * Select the containers belonging to a stack from a container list:
+   * working directory exists -> match by compose project/working dir or MOS label,
+   * otherwise -> match by MOS label only (same semantics as before)
    * @param {string} stackName - Stack name
+   * @param {Array} allContainers - Container list from _getAllContainers
+   * @param {string|null} workingPath - Working directory path
+   * @param {boolean} workingPathExists - Whether the working directory exists
+   * @returns {Array<string>} Container names
+   */
+  _matchStackContainers(stackName, allContainers, workingPath, workingPathExists) {
+    if (workingPath && workingPathExists) {
+      const projects = this._composeProjectNames(workingPath);
+      return allContainers
+        .filter(c => projects.includes(c.project) || c.workingDir === workingPath || c.stackLabel === stackName)
+        .map(c => c.name)
+        .sort();
+    }
+    return allContainers.filter(c => c.stackLabel === stackName).map(c => c.name).sort();
+  }
+
+  /**
+   * Get actual container names of a stack (including stopped containers)
+   * @param {string} stackName - Stack name
+   * @param {Array|null} preFetchedContainers - Optional container list from _getAllContainers
    * @returns {Promise<Array<string>>} Array of container names
    */
-  async _getStackContainers(stackName) {
+  async _getStackContainers(stackName, preFetchedContainers = null) {
     try {
       const workingPath = await this._getWorkingPath(stackName);
 
-      // Check if working directory exists, if not try to get containers by label
+      // Check if working directory exists, if not match by label only
+      let workingPathExists = true;
       try {
         await fs.access(workingPath);
       } catch (err) {
-        // Working directory doesn't exist, try using Docker labels as fallback
-        try {
-          const { stdout } = await execPromise(`docker ps -a --filter "label=mos.stack.name=${stackName}" --format "{{.Names}}"`);
-          const containerNames = stdout.trim().split('\n').filter(s => s);
-          return containerNames;
-        } catch (labelError) {
-          console.warn(`Failed to get stack containers by label: ${labelError.message}`);
-          return [];
-        }
+        workingPathExists = false;
       }
 
-      // Use -a to get ALL containers (running AND stopped)
-      const { stdout } = await execPromise("docker-compose ps -aq", {
-        cwd: workingPath
-      });
+      const allContainers = preFetchedContainers !== null
+        ? preFetchedContainers
+        : await this._getAllContainers();
 
-      const containerIds = stdout.trim().split('\n').filter(s => s);
-
-      if (containerIds.length === 0) {
-        return [];
-      }
-
-      // Get container names from IDs
-      const containerNames = [];
-      for (const id of containerIds) {
-        try {
-          const { stdout: nameStdout } = await execPromise(`docker inspect --format='{{.Name}}' ${id}`);
-          const name = nameStdout.trim().replace(/^\//, ''); // Remove leading slash
-          if (name) {
-            containerNames.push(name);
-          }
-        } catch (err) {
-          console.warn(`Failed to get name for container ${id}: ${err.message}`);
-        }
-      }
-
-      return containerNames;
+      return this._matchStackContainers(stackName, allContainers, workingPath, workingPathExists);
     } catch (error) {
-      // If stack not running, return empty array
       console.warn(`Failed to get stack containers: ${error.message}`);
       return [];
     }
+  }
+
+  /**
+   * Extract service names from compose.yaml content by scanning the top-level
+   * services block - avoids spawning docker-compose for every stack
+   * @param {string} content - compose.yaml content
+   * @returns {Array<string>} Service names
+   */
+  _extractServiceNames(content) {
+    const services = [];
+    let inServices = false;
+    let baseIndent = null;
+
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.replace(/\t/g, '  ');
+      const trimmed = line.trim();
+
+      if (!inServices) {
+        if (/^services:\s*(#.*)?$/.test(trimmed)) inServices = true;
+        continue;
+      }
+
+      if (!trimmed || trimmed.startsWith('#')) continue;
+
+      const indent = line.length - line.trimStart().length;
+      if (indent === 0 || (baseIndent !== null && indent < baseIndent)) break;
+      if (baseIndent === null) baseIndent = indent;
+      if (indent !== baseIndent) continue;
+
+      const match = trimmed.match(/^"?([A-Za-z0-9._-]+)"?\s*:(\s.*)?$/);
+      if (match && !services.includes(match[1])) services.push(match[1]);
+    }
+
+    return services;
   }
 
   /**
@@ -1057,71 +1119,94 @@ class DockerComposeService {
       const composeContainers = await this._readComposeContainers();
 
       // Read all stack directories from boot
-      const entries = await fs.readdir(basePath, { withFileTypes: true });
-      const stacks = [];
+      const entries = (await fs.readdir(basePath, { withFileTypes: true })).filter(e => e.isDirectory());
 
       // Get running containers ONCE for all stacks (same approach as groups)
       const runningContainers = await this._getRunningContainers();
 
-      for (const entry of entries) {
-        if (entry.isDirectory()) {
-          try {
-            const stackPath = path.join(basePath, entry.name);
-            const composePath = path.join(stackPath, 'compose.yaml');
-            const mosOverridePath = path.join(stackPath, 'mos.override.yaml');
-
-            // Check if compose.yaml exists
-            try {
-              await fs.access(composePath);
-            } catch (err) {
-              continue; // Skip if no compose.yaml
-            }
-
-            // Get services from boot path (tolerate broken YAML: return empty list)
-            let services = [];
-            try {
-              services = await this._getComposeServices(stackPath);
-            } catch (err) {
-              // Invalid compose.yaml - still list the stack so it can be fixed
-            }
-
-            // Get containers from working directory
-            const containers = await this._getStackContainers(entry.name);
-
-            // Get icon URL from mos.override.yaml
-            let iconUrl = null;
-            try {
-              const mosOverrideContent = await fs.readFile(mosOverridePath, 'utf8');
-              iconUrl = this._extractIconUrl(mosOverrideContent);
-            } catch (err) {
-              // No mos.override.yaml, that's ok
-            }
-
-            // Get autostart, webui and no_autoupdate from compose-containers
-            const stackEntry = composeContainers.find(s => s.stack === entry.name);
-            const autostart = stackEntry ? (stackEntry.autostart || false) : false;
-            const webui = stackEntry ? (stackEntry.webui || null) : null;
-            const noAutoupdate = stackEntry ? (stackEntry.no_autoupdate === true) : false;
-
-            // Running = all containers in the stack are running
-            const running = this._isStackRunning(containers, runningContainers);
-
-            stacks.push({
-              name: entry.name,
-              services: services,
-              containers: containers,
-              icon: iconUrl,
-              autostart: autostart,
-              webui: webui,
-              no_autoupdate: noAutoupdate,
-              running: running,
-              performance: null
-            });
-          } catch (err) {
-            console.warn(`Failed to read stack '${entry.name}': ${err.message}`);
-          }
-        }
+      // Resolve AppData path and list all containers ONCE instead of spawning
+      // docker-compose per stack
+      let appDataPath = null;
+      try {
+        appDataPath = await this._getDockerAppDataPath();
+      } catch (err) {
+        console.warn(`Failed to get Docker AppData path: ${err.message}`);
       }
+      const allContainers = await this._getAllContainers();
+
+      const results = await Promise.all(entries.map(async entry => {
+        try {
+          const stackPath = path.join(basePath, entry.name);
+
+          // Read compose.yaml (skip stack if it doesn't exist)
+          let composeContent = null;
+          try {
+            composeContent = await fs.readFile(path.join(stackPath, 'compose.yaml'), 'utf8');
+          } catch (err) {
+            return null;
+          }
+
+          // Get services by parsing compose.yaml directly
+          const services = this._extractServiceNames(composeContent);
+
+          // Get containers by matching labels
+          const workingPath = appDataPath ? path.join(appDataPath, `compose_${entry.name}`) : null;
+          let workingPathExists = false;
+          if (workingPath) {
+            try {
+              await fs.access(workingPath);
+              workingPathExists = true;
+            } catch (err) {
+              // Working directory doesn't exist, containers matched by label only
+            }
+          }
+          const containers = this._matchStackContainers(entry.name, allContainers, workingPath, workingPathExists);
+
+          // Get icon URL from mos.override.yaml
+          let iconUrl = null;
+          try {
+            const mosOverrideContent = await fs.readFile(path.join(stackPath, 'mos.override.yaml'), 'utf8');
+            iconUrl = this._extractIconUrl(mosOverrideContent);
+          } catch (err) {
+            // No mos.override.yaml, that's ok
+          }
+
+          // Get autostart, webui and no_autoupdate from compose-containers
+          const stackEntry = composeContainers.find(s => s.stack === entry.name);
+          const autostart = stackEntry ? (stackEntry.autostart || false) : false;
+          const webui = stackEntry ? (stackEntry.webui || null) : null;
+          const noAutoupdate = stackEntry ? (stackEntry.no_autoupdate === true) : false;
+
+          // Running = all containers in the stack are running
+          const running = this._isStackRunning(containers, runningContainers);
+
+          return {
+            name: entry.name,
+            services: services,
+            containers: containers,
+            icon: iconUrl,
+            autostart: autostart,
+            webui: webui,
+            no_autoupdate: noAutoupdate,
+            running: running,
+            performance: null
+          };
+        } catch (err) {
+          console.warn(`Failed to read stack '${entry.name}': ${err.message}`);
+          return null;
+        }
+      }));
+
+      const stacks = results.filter(Boolean);
+
+      // Fallback for exotic YAML that cannot be scanned: resolve services via CLI
+      await Promise.all(stacks.filter(s => s.services.length === 0).map(async stack => {
+        try {
+          stack.services = await this._getComposeServices(path.join(basePath, stack.name));
+        } catch (err) {
+          // Invalid compose.yaml - still list the stack so it can be fixed
+        }
+      }));
 
       // Get Performance-Daten only if requested: measure all containers in one
       // batch, then aggregate them per stack
@@ -1182,13 +1267,15 @@ class DockerComposeService {
         // No mos.override.yaml
       }
 
-      // Get services from boot path (tolerate broken YAML: return empty list so
+      // Get services from compose.yaml (tolerate broken YAML: return empty list so
       // the raw yaml is still returned and can be fixed by the user)
-      let services = [];
-      try {
-        services = await this._getComposeServices(stackPath);
-      } catch (err) {
-        // Invalid compose.yaml - keep returning the raw content below
+      let services = this._extractServiceNames(composeContent);
+      if (services.length === 0) {
+        try {
+          services = await this._getComposeServices(stackPath);
+        } catch (err) {
+          // Invalid compose.yaml - keep returning the raw content below
+        }
       }
 
       // Get containers from working directory

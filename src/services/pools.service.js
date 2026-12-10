@@ -9889,6 +9889,22 @@ class PoolsService {
   }
 
   /**
+   * Load md-nonraid fresh for device changes, unloading it first if it is already loaded:
+   * a loaded driver keeps import counters from a previous array start and rejects a new
+   * disk in a slot it already holds as missing (TOO_MANY_MISSING_DISKS on RECON_DISK)
+   * @private
+   */
+  async _reloadNonRaidModule() {
+    const { stdout } = await execPromise('lsmod | grep -qE "md.nonraid" && echo "loaded" || echo "not_loaded"');
+    if (stdout.trim() === 'loaded') {
+      await execPromise('echo "nocheck CANCEL" > /proc/nmdcmd').catch(() => {});
+      await execPromise('echo "stop" > /proc/nmdcmd').catch(() => {});
+      await execPromise('modprobe -r md-nonraid');
+    }
+    await execPromise('modprobe md-nonraid super=/boot/config/system/nonraid.dat');
+  }
+
+  /**
    * Data slots known to the driver but not yet in pools.json, i.e. new disks waiting for clear + format
    * @private
    */
@@ -10381,10 +10397,9 @@ class PoolsService {
         });
       }
 
-      // Load md-nonraid module
+      // Fresh module so import counters of a previous array start cannot break the new imports
       console.log('Loading md-nonraid kernel module...');
-      const nonraidDatPath = '/boot/config/system/nonraid.dat';
-      await execPromise(`modprobe md-nonraid super=${nonraidDatPath}`);
+      await this._reloadNonRaidModule();
       moduleLoaded = true;
 
       // Import all devices (with replacements)
@@ -10414,7 +10429,7 @@ class PoolsService {
           const deviceSize = await this._getDeviceSizeInKB(physicalDevice);
           const deviceBasename = path.basename(physicalDevice);
 
-          const importCmd = `echo "import ${slot} ${deviceBasename} 0 ${deviceSize} 0 ${device.id}" > /proc/nmdcmd`;
+          const importCmd = `echo "import ${slot} ${deviceBasename} 0 ${deviceSize} 0 ${device.partuuid || device.id}" > /proc/nmdcmd`;
           console.log(`Importing existing data device slot ${slot}: ${importCmd}`);
           await execPromise(importCmd);
         }
@@ -10685,10 +10700,9 @@ class PoolsService {
       // Refresh device symlinks
       await this._refreshDeviceSymlinks();
 
-      // Load md-nonraid module
+      // Fresh module so import counters of a previous array start cannot break the new imports
       console.log('Loading md-nonraid kernel module...');
-      const nonraidDatPath = '/boot/config/system/nonraid.dat';
-      await execPromise(`modprobe md-nonraid super=${nonraidDatPath}`);
+      await this._reloadNonRaidModule();
       moduleLoaded = true;
 
       // Import all devices (including new one)
@@ -10709,7 +10723,7 @@ class PoolsService {
         const deviceSize = await this._getDeviceSizeInKB(physicalDevice);
         const deviceBasename = path.basename(physicalDevice);
 
-        const importCmd = `echo "import ${slot} ${deviceBasename} 0 ${deviceSize} 0 ${device.id}" > /proc/nmdcmd`;
+        const importCmd = `echo "import ${slot} ${deviceBasename} 0 ${deviceSize} 0 ${device.partuuid || device.id}" > /proc/nmdcmd`;
         console.log(`Importing existing data device slot ${slot}: ${importCmd}`);
         await execPromise(importCmd);
       }
@@ -10964,10 +10978,9 @@ class PoolsService {
         throw new Error(`No keyfile found for encrypted pool ${pool.name}. Please provide a passphrase.`);
       }
 
-      // Load md-nonraid module
+      // Fresh module so import counters of a previous array start cannot break the new imports
       console.log('Loading md-nonraid kernel module...');
-      const nonraidDatPath = '/boot/config/system/nonraid.dat';
-      await execPromise(`modprobe md-nonraid super=${nonraidDatPath}`);
+      await this._reloadNonRaidModule();
       moduleLoaded = true;
 
       // Import all devices (including new parity)
@@ -10988,7 +11001,7 @@ class PoolsService {
         const deviceSize = await this._getDeviceSizeInKB(physicalDevice);
         const deviceBasename = path.basename(physicalDevice);
 
-        const importCmd = `echo "import ${slot} ${deviceBasename} 0 ${deviceSize} 0 ${device.id}" > /proc/nmdcmd`;
+        const importCmd = `echo "import ${slot} ${deviceBasename} 0 ${deviceSize} 0 ${device.partuuid || device.id}" > /proc/nmdcmd`;
         console.log(`Importing existing data device slot ${slot}: ${importCmd}`);
         await execPromise(importCmd);
       }
@@ -12469,7 +12482,7 @@ class PoolsService {
           const deviceBasename = path.basename(physicalDevice);
 
           // Import device into NonRAID array
-          const importCmd = `echo "import ${slot} ${deviceBasename} 0 ${deviceSize} 0 ${device.id}" > /proc/nmdcmd`;
+          const importCmd = `echo "import ${slot} ${deviceBasename} 0 ${deviceSize} 0 ${device.partuuid || device.id}" > /proc/nmdcmd`;
           console.log(`Importing data device slot ${slot}: ${importCmd}`);
           await execPromise(importCmd);
         }

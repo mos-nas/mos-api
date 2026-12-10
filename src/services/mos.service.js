@@ -1343,13 +1343,11 @@ class MosService {
   }
 
   /**
-   * Returns the default docker settings structure with all expected fields
-   * @returns {Promise<Object>} Default docker settings
+   * Builds the default docker settings structure with all expected fields
+   * @param {Object|null} defaultPaths - Optional pool-derived default paths
+   * @returns {Object} Default docker settings
    */
-  async _getDefaultDockerSettings() {
-    const defaultPoolName = await this._getFirstNonMergerFSPool();
-    const defaultPaths = defaultPoolName ? this._generateDefaultPaths(defaultPoolName) : null;
-
+  _buildDockerSettingsDefaults(defaultPaths = null) {
     return {
       enabled: false,
       directory: defaultPaths ? defaultPaths.docker.directory : null,
@@ -1373,14 +1371,25 @@ class MosService {
   }
 
   /**
+   * Returns the default docker settings structure with all expected fields
+   * (runs the heavy pool pipeline for path suggestions)
+   * @returns {Promise<Object>} Default docker settings
+   */
+  async _getDefaultDockerSettings() {
+    const defaultPoolName = await this._getFirstNonMergerFSPool();
+    const defaultPaths = defaultPoolName ? this._generateDefaultPaths(defaultPoolName) : null;
+    return this._buildDockerSettingsDefaults(defaultPaths);
+  }
+
+  /**
    * Reads the Docker settings from the docker.json file.
    * Ensures all expected fields are present by merging with defaults.
+   * The pool pipeline for default paths only runs when directory or appdata
+   * are not configured, since it is expensive (lsblk/btrfs/smartctl calls).
    * @returns {Promise<Object>} The Docker settings as an object
    */
   async getDockerSettings() {
     try {
-      const defaults = await this._getDefaultDockerSettings();
-
       let loadedSettings = {};
       try {
         const data = await fs.readFile(this.settingsPath, 'utf8');
@@ -1388,15 +1397,16 @@ class MosService {
       } catch (error) {
         if (error.code === 'ENOENT') {
           console.warn('docker.json not found, returning defaults');
-          return defaults;
+          return await this._getDefaultDockerSettings();
         }
         throw error;
       }
 
-      // Merge loaded settings with defaults (loaded settings take precedence)
+      // Merge loaded settings with static defaults (loaded settings take precedence)
+      const defaults = this._buildDockerSettingsDefaults();
       const settings = this._deepMerge(defaults, loadedSettings);
 
-      // Set default paths if values are still null
+      // Set default paths if values are still null - only now the pool pipeline runs
       if (settings.directory === null || settings.appdata === null) {
         const defaultPoolName = await this._getFirstNonMergerFSPool();
         if (defaultPoolName) {
