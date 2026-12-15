@@ -7762,8 +7762,10 @@ router.post('/upload', checkRole(['admin']), fileUpload({ useTempFiles: false })
  *       Move operations are always allowed.
  *
  *       **Same-Filesystem Moves:**
- *       If source and destination are on the same filesystem, the move is instant (rename).
- *       The response will have `instantMove: true` in this case.
+ *       If source and destination are on the same filesystem and the target does not
+ *       already exist, the move is instant (rename) and the response will have
+ *       `instantMove: true`. If the target already exists, the source is merged via
+ *       rsync according to `onConflict`.
  *
  *       **Disk Space Check:**
  *       Before starting the transfer, available disk space at the destination is checked.
@@ -7808,8 +7810,8 @@ router.post('/upload', checkRole(['admin']), fileUpload({ useTempFiles: false })
  *                 description: |
  *                   How to handle conflicts when destination already exists:
  *                   - `fail` - Abort the operation (default)
- *                   - `overwrite` - Overwrite existing files
- *                   - `skip` - Skip existing files
+ *                   - `overwrite` - Merge folders and replace existing files
+ *                   - `skip` - Merge folders but keep existing files at the destination
  *                 example: "fail"
  *           examples:
  *             copy:

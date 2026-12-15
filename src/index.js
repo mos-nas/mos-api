@@ -14,6 +14,51 @@ const fs = require('fs');
 // Define socket path
 const SOCKET_PATH = '/run/mos-api.sock';
 
+// Guard against full /var/log tmpfs: ENOSPC on stdout/stderr must not crash the API
+// While full, monitor /var/log and re-arm notification once space is freed again
+let logFullNotified = false;
+let logFullTimer = null;
+
+function sendLogFullNotification() {
+  const client = net.createConnection('/run/mos-notify.sock', () => {
+    client.write(JSON.stringify({
+      title: 'System',
+      message: 'API could not write to log file! /var/log may be full, please check available space in /var/log.',
+      priority: 'alert'
+    }));
+    client.end();
+  });
+  client.on('error', () => {});
+}
+
+function checkLogRecovered() {
+  fs.statfs('/var/log', (err, stats) => {
+    if (err) return;
+    if (Number(stats.bavail) * Number(stats.bsize) >= 5 * 1024 * 1024) {
+      clearInterval(logFullTimer);
+      logFullTimer = null;
+      logFullNotified = false;
+    }
+  });
+}
+
+function notifyLogFull() {
+  if (logFullNotified) return;
+  logFullNotified = true;
+  setTimeout(sendLogFullNotification, 5000);
+  if (!logFullTimer) {
+    logFullTimer = setInterval(checkLogRecovered, 30000);
+    logFullTimer.unref();
+  }
+}
+
+process.stdout.on('error', (err) => {
+  if (err && err.code === 'ENOSPC') notifyLogFull();
+});
+process.stderr.on('error', (err) => {
+  if (err && err.code === 'ENOSPC') notifyLogFull();
+});
+
 // Enable timestamp logging and format as YYYY-MM-DD HH:MM:SS (local time)
 require('log-timestamp')(function() {
   const now = new Date();

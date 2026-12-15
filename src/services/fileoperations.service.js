@@ -9,6 +9,8 @@ const EventEmitter = require('events');
 // Timestamp-basierter ID-Generator
 const generateId = () => Date.now().toString();
 
+const STDERR_SAMPLE_LIMIT = 1024;
+
 class FileOperationsService extends EventEmitter {
   constructor() {
     super();
@@ -150,13 +152,26 @@ class FileOperationsService extends EventEmitter {
     if (op.operation === 'move') {
       pendingSources = [];
       for (let i = 0; i < op.sources.length; i++) {
+        let destExists = true;
         try {
-          await fs.rename(op.sources[i], op.destinationsFull[i]);
+          await fs.access(op.destinationsFull[i]);
         } catch (e) {
-          if (e.code !== 'EXDEV') throw e;
-          // Cross-device move → fall through to rsync for this source
-          pendingSources.push(op.sources[i]);
+          if (e.code !== 'ENOENT') throw e;
+          destExists = false;
         }
+        // rename cannot merge into an existing target and silently overwrites on "skip",
+        // so only use it when the target does not exist
+        if (!destExists) {
+          try {
+            await fs.rename(op.sources[i], op.destinationsFull[i]);
+            continue;
+          } catch (e) {
+            // Target appeared between check and rename → rsync path
+            if (!['EXDEV', 'ENOTEMPTY', 'EISDIR', 'ENOTDIR'].includes(e.code)) throw e;
+          }
+        }
+        // Cross-device move or existing target → fall through to rsync for this source
+        pendingSources.push(op.sources[i]);
       }
       if (pendingSources.length === 0) {
         op.instantMove = true;
@@ -254,10 +269,13 @@ class FileOperationsService extends EventEmitter {
         }
       });
 
+      let errLines = 0;
+      let errSample = '';
       rsync.stderr.on('data', (data) => {
-        const errStr = data.toString().trim();
-        if (errStr) {
-          console.error(`[FileOps] rsync stderr for ${op.id}: ${errStr}`);
+        const errStr = data.toString();
+        errLines += (errStr.match(/\n/g) || []).length;
+        if (errSample.length < STDERR_SAMPLE_LIMIT) {
+          errSample += errStr;
         }
       });
 
@@ -284,9 +302,26 @@ class FileOperationsService extends EventEmitter {
           op.completedAt = new Date().toISOString();
           this._emitUpdate(op.id);
           resolve();
+        } else if (code === 23 || code === 24) {
+          // Attribute warnings (e.g. chown/chmod on NTFS targets) or vanished files - data transferred fine
+          op.status = 'completed';
+          op.progress = 100;
+          op.completedAt = new Date().toISOString();
+          this._emitUpdate(op.id);
+
+          if (op.operation === 'move') {
+            for (const src of op.sources) {
+              this._cleanupEmptyDirs(src).catch(() => {});
+            }
+          }
+
+          const firstErr = errSample.trim().split('\n')[0].trim();
+          console.warn(`[FileOps] rsync finished for ${op.id} with warnings (code ${code}, ${errLines} stderr lines): ${firstErr}`);
+          resolve();
         } else {
           op.status = 'failed';
-          op.error = `rsync exited with code ${code}`;
+          const sample = errSample.trim().slice(0, STDERR_SAMPLE_LIMIT).replace(/\s+/g, ' ');
+          op.error = `rsync exited with code ${code}${sample ? `: ${sample}` : ''}`;
           op.completedAt = new Date().toISOString();
           this._emitUpdate(op.id);
           reject(new Error(op.error));
