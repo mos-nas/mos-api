@@ -7186,20 +7186,19 @@ class PoolsService {
   }
 
   /**
-   * Get mountpoint and pool-wide space (used/avail of the root dataset) for a
-   * ZFS pool in a single call. used/avail are raw bytes with -H; used includes
-   * all child datasets, snapshots and zvols.
+   * Get mountpoint and pool-wide space (used/available of the root dataset) for a
+   * ZFS pool in a single call. -p yields raw bytes and canonical property names.
    * @param {string} poolName - ZFS pool name
    * @returns {Promise<{mountPoint: string, usedSpace: number|null, availSpace: number|null}>}
    */
   async _getZfsPoolInfo(poolName) {
-    const { stdout } = await execPromise(`zfs get -H -o name,value mountpoint,used,avail ${poolName} 2>/dev/null || true`);
+    const { stdout } = await execPromise(`zfs get -Hp -o property,value mountpoint,used,avail ${poolName} 2>/dev/null || true`);
     const info = { mountPoint: '', usedSpace: null, availSpace: null };
     for (const line of stdout.trim().split('\n').filter(l => l)) {
       const [prop, value] = line.split('\t');
       if (prop === 'mountpoint') {
         info.mountPoint = value && value !== '-' && value !== 'none' ? value : '';
-      } else if (prop === 'used' || prop === 'avail') {
+      } else if (prop === 'used' || prop === 'avail' || prop === 'available') {
         const bytes = parseInt(value, 10);
         if (Number.isFinite(bytes)) {
           if (prop === 'used') info.usedSpace = bytes;
