@@ -7087,15 +7087,16 @@ class PoolsService {
     this._zfsHealthMap = {};
 
     try {
-      const { stdout: zpoolList } = await execPromise('zpool list -H -o name,size,allocated,capacity,free,health,altroot');
+      const { stdout: zpoolList } = await execPromise('zpool list -H -o name,altroot,health');
       for (const line of zpoolList.trim().split('\n').filter(l => l)) {
-        const [name, size, allocated, capacity, free, health, altroot] = line.split('\t');
+        const [name, altroot, health] = line.split('\t');
         // Pools with an altroot do not follow the /mnt/<name> convention
         if (altroot !== '-') continue;
-        if ((await this._getZfsMountPoint(name)) !== path.join(this.mountBasePath, name)) continue;
+        const info = await this._getZfsPoolInfo(name);
+        if (info.mountPoint !== path.join(this.mountBasePath, name)) continue;
 
         this._zfsHealthMap[name] = health;
-        pools.push({
+        const pool = {
           id: `zfs-${name}`,
           name,
           type: 'zfs',
@@ -7105,14 +7106,20 @@ class PoolsService {
           index: null,
           config: { encrypted: false, shared: false, usage_alert: { warning: 70, alert: 90 } },
           data_devices: await this._getZfsPoolDevices(name),
-          parity_devices: [],
-          zfsSpace: {
-            totalSpace: this._parseZfsSize(size),
-            usedSpace: this._parseZfsSize(allocated),
-            freeSpace: this._parseZfsSize(free),
-            usagePercent: parseInt(capacity) || 0
-          }
-        });
+          parity_devices: []
+        };
+        // Pool-wide space from the root dataset: unlike df on /mnt/<name> this
+        // aggregates child datasets, snapshots and zvols
+        if (info.usedSpace !== null && info.availSpace !== null) {
+          const totalSpace = info.usedSpace + info.availSpace;
+          pool.zfsSpace = {
+            totalSpace,
+            usedSpace: info.usedSpace,
+            freeSpace: info.availSpace,
+            usagePercent: totalSpace > 0 ? Math.round((info.usedSpace / totalSpace) * 100) : 0
+          };
+        }
+        pools.push(pool);
       }
     } catch (error) {
       console.warn(`Warning: Could not list ZFS pools: ${error.message}`);
@@ -7156,8 +7163,7 @@ class PoolsService {
               index: null,
               config: { encrypted: false, shared: false, usage_alert: { warning: 70, alert: 90 } },
               data_devices: [],
-              parity_devices: [],
-              zfsSpace: { totalSpace: 0, usedSpace: 0, freeSpace: 0, usagePercent: 0 }
+              parity_devices: []
             };
             pools.push(zfsPool);
           }
@@ -7180,14 +7186,28 @@ class PoolsService {
   }
 
   /**
-   * Get the effective mountpoint property of a ZFS pool's root dataset
+   * Get mountpoint and pool-wide space (used/avail of the root dataset) for a
+   * ZFS pool in a single call. used/avail are raw bytes with -H; used includes
+   * all child datasets, snapshots and zvols.
    * @param {string} poolName - ZFS pool name
-   * @returns {Promise<string>} Mountpoint or empty string when unknown
+   * @returns {Promise<{mountPoint: string, usedSpace: number|null, availSpace: number|null}>}
    */
-  async _getZfsMountPoint(poolName) {
-    const { stdout } = await execPromise(`zfs get -H -o value mountpoint ${poolName} 2>/dev/null || true`);
-    const value = stdout.trim();
-    return value && value !== '-' && value !== 'none' ? value : '';
+  async _getZfsPoolInfo(poolName) {
+    const { stdout } = await execPromise(`zfs get -H -o name,value mountpoint,used,avail ${poolName} 2>/dev/null || true`);
+    const info = { mountPoint: '', usedSpace: null, availSpace: null };
+    for (const line of stdout.trim().split('\n').filter(l => l)) {
+      const [prop, value] = line.split('\t');
+      if (prop === 'mountpoint') {
+        info.mountPoint = value && value !== '-' && value !== 'none' ? value : '';
+      } else if (prop === 'used' || prop === 'avail') {
+        const bytes = parseInt(value, 10);
+        if (Number.isFinite(bytes)) {
+          if (prop === 'used') info.usedSpace = bytes;
+          else info.availSpace = bytes;
+        }
+      }
+    }
+    return info;
   }
 
   /**
@@ -7216,19 +7236,6 @@ class PoolsService {
       }
     }
     return devices;
-  }
-
-  /**
-   * Convert a ZFS human size string (e.g. "928G", "292K", "1.5T") to bytes
-   * @param {string} value - Size string as printed by zpool list -H
-   * @returns {number} Size in bytes, 0 for '-' and unparseable values
-   */
-  _parseZfsSize(value) {
-    if (!value || value === '-') return 0;
-    const match = value.match(/^([\d.]+)([KMGTPE])?$/);
-    if (!match) return 0;
-    const units = { K: 1024, M: 1024 ** 2, G: 1024 ** 3, T: 1024 ** 4, P: 1024 ** 5, E: 1024 ** 6 };
-    return Math.round(parseFloat(match[1]) * (match[2] ? units[match[2]] : 1));
   }
 
   /**
@@ -7294,6 +7301,21 @@ class PoolsService {
       if (pool.status.mounted) {
         const health = (this._zfsHealthMap?.[pool.name] || 'unknown').toLowerCase();
         pool.status.health = health === 'online' ? 'healthy' : health;
+        // df on /mnt/<pool> only sees the root dataset (child datasets are separate
+        // filesystem boundaries), so replace the space fields with pool-wide ZFS values
+        if (pool.zfsSpace) {
+          const { totalSpace, usedSpace, freeSpace, usagePercent } = pool.zfsSpace;
+          pool.status = {
+            ...pool.status,
+            totalSpace,
+            totalSpace_human: this.formatBytes(totalSpace, user),
+            usedSpace,
+            usedSpace_human: this.formatBytes(usedSpace, user),
+            freeSpace,
+            freeSpace_human: this.formatBytes(freeSpace, user),
+            usagePercent
+          };
+        }
       }
       delete pool.zfsSpace;
     }
