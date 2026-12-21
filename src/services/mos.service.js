@@ -4653,6 +4653,13 @@ class MosService {
           // Update webui settings
           if (typeof updates.webui === 'object' && updates.webui !== null) {
             if (typeof updates.webui.ports === 'object' && updates.webui.ports !== null) {
+              // Validate port range before persisting
+              for (const proto of ['http', 'https']) {
+                const port = updates.webui.ports[proto];
+                if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+                  throw new Error(`Ungültiger WebUI-Port (${proto}): ${port}. Muss eine ganze Zahl zwischen 1 und 65535 sein.`);
+                }
+              }
               // Check if http port changed
               if (updates.webui.ports.http !== undefined && updates.webui.ports.http !== current.webui.ports.http) {
                 webuiChanged = true;
@@ -4964,6 +4971,9 @@ class MosService {
 
       return current;
     } catch (error) {
+      if (error.message.startsWith('Ungültiges Feld') || error.message.startsWith('Ungültiger')) {
+        throw error;
+      }
       throw new Error(`Fehler beim Schreiben der system.json: ${error.message}`);
     }
   }

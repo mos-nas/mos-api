@@ -582,6 +582,8 @@ const { checkRole } = require('../middleware/auth.middleware');
  *               properties:
  *                 http:
  *                   type: integer
+ *                   minimum: 1
+ *                   maximum: 65535
  *                   description: HTTP port for the WebUI (default 80)
  *                   example: 80
  *         update_check:
@@ -2626,7 +2628,7 @@ router.get('/settings/system', async (req, res) => {
  *                     example: ["aarch64"]
  *               webui:
  *                 type: object
- *                 description: WebUI configuration settings. Changing ports, https_enabled, or listen_interfaces triggers nginx restart. Changing local_dns_searchname triggers certificate recreation and nginx restart.
+ *                 description: WebUI configuration settings. Changing ports, https_enabled, or listen_interfaces triggers nginx restart. Changing local_dns_searchname triggers certificate recreation and nginx restart Ports must be integers between 1 and 65535, otherwise 400.
  *                 properties:
  *                   ports:
  *                     type: object
@@ -2634,11 +2636,15 @@ router.get('/settings/system', async (req, res) => {
  *                     properties:
  *                       http:
  *                         type: integer
- *                         description: HTTP port for the WebUI (default 80). Changing this triggers nginx restart.
+ *                         minimum: 1
+ *                         maximum: 65535
+ *                         description: HTTP port for the WebUI (default 80). Must be an integer between 1 and 65535. Changing this triggers nginx restart.
  *                         example: 80
  *                       https:
  *                         type: integer
- *                         description: HTTPS port for the WebUI (default 443). Changing this triggers nginx restart.
+ *                         minimum: 1
+ *                         maximum: 65535
+ *                         description: HTTPS port for the WebUI (default 443). Must be an integer between 1 and 65535. Changing this triggers nginx restart.
  *                         example: 443
  *                   https_enabled:
  *                     type: boolean
@@ -2745,6 +2751,9 @@ router.post('/settings/system', async (req, res) => {
     const updated = await mosService.updateSystemSettings(req.body);
     res.json(updated);
   } catch (error) {
+    if (error.message.startsWith('Ungültiger')) {
+      return res.status(400).json({ error: error.message });
+    }
     res.status(500).json({ error: error.message });
   }
 });
