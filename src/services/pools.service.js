@@ -5241,8 +5241,12 @@ class PoolsService {
       // Get UUID from the actual device being used (partition or LUKS mapper)
       // For format=true: formatDevice returns the UUID of the formatted partition
       // For format=false: get UUID from the operational device directly
+      // Encrypted pools store the LUKS UUID, blkid on the mapper would report the
+      // inner filesystem UUID which no boot or mount resolution can find again
       let deviceUuid;
-      if (options.format === true) {
+      if (options.config?.encrypted) {
+        deviceUuid = await strategy.getDeviceUuid(deviceContext, poolConfig);
+      } else if (options.format === true) {
         // After formatting, get UUID from the actual formatted device (partition)
         deviceUuid = await this.getDeviceUuid(actualDeviceToUse);
       }
