@@ -533,7 +533,7 @@ router.get('/', authenticateToken, async (req, res) => {
     await disksService.ensureDescriptionsLoaded();
     for (const disk of disks) {
       disk.smartWarning = disk.serial ? smartService.hasDiskWarning(disk.serial) : false;
-      disk.temperatureStatus = disk.serial ? smartService.getDiskTemperatureStatus(disk.serial) : null;
+      disk.temperatureStatus = disk.serial ? smartService.getDiskTemperatureStatus(disk.serial, disk.powerStatus) : null;
       disk.description = disk.serial ? disksService.getDescription(disk.serial) : null;
     }
 

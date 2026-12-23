@@ -1597,10 +1597,12 @@ class SmartService {
   /**
    * Get temperature status for a disk by serial number (for external use, e.g. pools)
    * @param {string} serial - Disk serial number
+   * @param {string} [powerStatus] - Current disk power status, "standby" returns null since cached temperature is stale
    * @returns {null|"warning"|"critical"} null if no temp data, "warning" or "critical" if thresholds exceeded
    */
-  getDiskTemperatureStatus(serial) {
+  getDiskTemperatureStatus(serial, powerStatus) {
     if (!serial || !this.config) return null;
+    if (powerStatus === 'standby') return null;
     const diskConf = this.config.disks[serial];
     if (!diskConf) return null;
     const state = this.diskState.get(serial);

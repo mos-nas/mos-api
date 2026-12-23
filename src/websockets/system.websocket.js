@@ -500,12 +500,12 @@ class SystemLoadWebSocketManager {
         for (const device of pool.data_devices || []) {
           const serial = device.diskInfo?.diskSerial;
           device.smartWarning = serial ? smartService.hasDiskWarning(serial) : false;
-          device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial) : null;
+          device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial, device.powerStatus) : null;
         }
         for (const device of pool.parity_devices || []) {
           const serial = device.diskInfo?.diskSerial;
           device.smartWarning = serial ? smartService.hasDiskWarning(serial) : false;
-          device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial) : null;
+          device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial, device.powerStatus) : null;
         }
       }
 
@@ -763,14 +763,15 @@ class SystemLoadWebSocketManager {
                 this.disksService._getBaseDisk(disk.device).replace('/dev/', '')
               );
               const isStandby = tempData?.data?.status === 'standby';
+              const powerStatus = isStandby ? 'standby' : (disk.powerStatus || 'active');
               const serial = disk.diskInfo?.diskSerial;
               return {
                 ...disk,
                 performance: this.disksService.getDiskThroughput(disk.device, user),
-                powerStatus: isStandby ? 'standby' : (disk.powerStatus || 'active'),
+                powerStatus,
                 temperature: isStandby ? null : (tempData?.data?.temperature ?? null),
                 smartWarning: serial ? smartService.hasDiskWarning(serial) : false,
-                temperatureStatus: serial ? smartService.getDiskTemperatureStatus(serial) : null
+                temperatureStatus: serial ? smartService.getDiskTemperatureStatus(serial, powerStatus) : null
               };
             });
           }
@@ -783,14 +784,15 @@ class SystemLoadWebSocketManager {
                 this.disksService._getBaseDisk(disk.device).replace('/dev/', '')
               );
               const isStandby = tempData?.data?.status === 'standby';
+              const powerStatus = isStandby ? 'standby' : (disk.powerStatus || 'active');
               const serial = disk.diskInfo?.diskSerial;
               return {
                 ...disk,
                 performance: this.disksService.getDiskThroughput(disk.device, user),
-                powerStatus: isStandby ? 'standby' : (disk.powerStatus || 'active'),
+                powerStatus,
                 temperature: isStandby ? null : (tempData?.data?.temperature ?? null),
                 smartWarning: serial ? smartService.hasDiskWarning(serial) : false,
-                temperatureStatus: serial ? smartService.getDiskTemperatureStatus(serial) : null
+                temperatureStatus: serial ? smartService.getDiskTemperatureStatus(serial, powerStatus) : null
               };
             });
           }

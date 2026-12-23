@@ -315,12 +315,12 @@ router.get('/', authenticateToken, async (req, res) => {
       for (const device of pool.data_devices || []) {
         const serial = device.diskInfo?.diskSerial;
         device.smartWarning = serial ? smartService.hasDiskWarning(serial) : false;
-        device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial) : null;
+        device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial, device.powerStatus) : null;
       }
       for (const device of pool.parity_devices || []) {
         const serial = device.diskInfo?.diskSerial;
         device.smartWarning = serial ? smartService.hasDiskWarning(serial) : false;
-        device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial) : null;
+        device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial, device.powerStatus) : null;
       }
     }
 
@@ -418,12 +418,12 @@ router.get('/:id', authenticateToken, async (req, res) => {
     for (const device of pool.data_devices || []) {
       const serial = device.diskInfo?.diskSerial;
       device.smartWarning = serial ? smartService.hasDiskWarning(serial) : false;
-      device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial) : null;
+      device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial, device.powerStatus) : null;
     }
     for (const device of pool.parity_devices || []) {
       const serial = device.diskInfo?.diskSerial;
       device.smartWarning = serial ? smartService.hasDiskWarning(serial) : false;
-      device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial) : null;
+      device.temperatureStatus = serial ? smartService.getDiskTemperatureStatus(serial, device.powerStatus) : null;
     }
 
     res.json(pool);
