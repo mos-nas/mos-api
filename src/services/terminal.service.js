@@ -115,13 +115,28 @@ class TerminalService {
 
       ptyProcess.on('data', bufferData);
 
+      // Ring buffer of recent output, kept for the lifetime of the session,
+      // so clients joining later receive the same screen
+      const tailBuffer = [];
+      let tailSize = 0;
+      const maxTailSize = 200000;
+
+      ptyProcess.on('data', (data) => {
+        tailBuffer.push(data);
+        tailSize += Buffer.byteLength(data, 'utf8');
+        while (tailSize > maxTailSize && tailBuffer.length > 1) {
+          tailSize -= Buffer.byteLength(tailBuffer.shift(), 'utf8');
+        }
+      });
+
       // Session saved
       const session = {
         ptyProcess,
         options: config,
         startTime: new Date(),
         outputBuffer,
-        bufferData
+        bufferData,
+        tailBuffer
       };
 
       this.sessions.set(sessionId, session);

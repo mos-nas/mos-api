@@ -55,12 +55,10 @@ class TerminalWebSocketManager {
           session.outputBuffer = [];
         }
 
-        // Check if there are already real listeners (not the buffer listener)
-        const existingListeners = session.ptyProcess.listeners('data').filter(
-          listener => listener !== session.bufferData
-        ).length;
-
-        if (existingListeners === 0) {
+        // First joiner gets the initial buffer flush and attaches the room listeners,
+        // later joiners receive the tail buffer replay instead
+        if (!session.attached) {
+          session.attached = true;
           // No existing listeners, add new ones for this session
           const onData = (data) => {
             this.io.to(sessionId).emit('terminal-output', data);
@@ -79,27 +77,10 @@ class TerminalWebSocketManager {
 
           // Store listeners for cleanup
           socket.terminalListeners = { onData, onExit };
-
-          // For new sessions with log commands, send initial trigger
-          const isLogCommand = session.options.command === 'docker' &&
-                             session.options.args &&
-                             session.options.args.includes('logs');
-
-          if (isLogCommand) {
-            setTimeout(() => {
-              if (session.ptyProcess && !session.ptyProcess.killed) {
-                try {
-                  session.ptyProcess.write('\n');
-                } catch (e) {
-                  console.log(`Could not write to session ${sessionId}: ${e.message}`);
-                }
-              }
-            }, 100);
-          }
         } else {
-          // For existing sessions, send any remaining buffered output
-          if (session.outputBuffer && session.outputBuffer.length > 0) {
-            for (const data of session.outputBuffer) {
+          // Client joins an already attached session, replay recent output
+          if (session.tailBuffer) {
+            for (const data of session.tailBuffer) {
               socket.emit('terminal-output', data);
             }
           }
@@ -119,23 +100,6 @@ class TerminalWebSocketManager {
 
           // Store listeners for cleanup
           socket.terminalListeners = { onData, onExit };
-
-          // For existing Docker log sessions, send trigger to get current output
-          const isLogCommand = session.options.command === 'docker' &&
-                             session.options.args &&
-                             session.options.args.includes('logs');
-
-          if (isLogCommand) {
-            setTimeout(() => {
-              if (session.ptyProcess && !session.ptyProcess.killed) {
-                try {
-                  session.ptyProcess.write('\n');
-                } catch (e) {
-                  console.log(`Could not write to existing log session ${sessionId}: ${e.message}`);
-                }
-              }
-            }, 100);
-          }
         }
 
         socket.emit('session-joined', {
