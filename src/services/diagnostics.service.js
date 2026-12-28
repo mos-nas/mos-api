@@ -11,6 +11,9 @@ const MOS_NOTIFY_SOCKET = '/var/run/mos-notify.sock';
 const TEMP_DIR = '/var/mos/diag-temp';
 const OUTPUT_DIR = '/boot/diagnostics';
 
+const SENSITIVE_PATTERN = /\b(password|passwd|passphrase|secret|token|key|api_?key|api-key|authorization|bearer|supporter_key)\b|:\/\/[^/\s]+@/i;
+const NUT_CRED_LINE = /^\s*(monitor|user)\s+\S+\s+\S+\s/i;
+
 // Lazy-load services to allow usage without full API context (e.g. CLI)
 const getService = (name) => require(`./${name}.service`);
 const getPoolsService = () => {
@@ -111,7 +114,7 @@ const collectors = [
 ];
 
 class DiagnosticsService {
-  async collect({ types } = {}) {
+  async collect({ types, sanitize = true } = {}) {
     await fs.mkdir(TEMP_DIR, { recursive: true });
     const tempDir = await fs.mkdtemp(path.join(TEMP_DIR, 'run-'));
     const errors = [];
@@ -142,7 +145,50 @@ class DiagnosticsService {
       await fs.writeFile(path.join(tempDir, 'errors.txt'), errors.join('\n') + '\n', 'utf8');
     }
 
+    if (sanitize) {
+      await this._sanitizeDir(tempDir);
+    }
+
     return tempDir;
+  }
+
+  /**
+   * Replace lines containing credentials with [REMOVED] markers
+   * @private
+   */
+  _sanitizeLine(line) {
+    if (!SENSITIVE_PATTERN.test(line) && !NUT_CRED_LINE.test(line)) return line;
+    const jsonKey = line.match(/^(\s*"[^"]+"\s*:\s*).+?(,?)\s*$/);
+    if (jsonKey) return `${jsonKey[1]}"[REMOVED]"${jsonKey[2]}`;
+    const jsonString = line.match(/^(\s*)".*?"(,?)\s*$/);
+    if (jsonString) return `${jsonString[1]}"[REMOVED]"${jsonString[2]}`;
+    return '[REMOVED]';
+  }
+
+  /** @private */
+  async _sanitizeDir(dir) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await this._sanitizeDir(fullPath);
+      } else if (entry.isFile()) {
+        await this._sanitizeFile(fullPath);
+      }
+    }
+  }
+
+  /** @private */
+  async _sanitizeFile(filePath) {
+    try {
+      const content = await fs.readFile(filePath, 'utf8');
+      const sanitized = content.split('\n').map(line => this._sanitizeLine(line)).join('\n');
+      if (sanitized !== content) {
+        await fs.writeFile(filePath, sanitized, 'utf8');
+      }
+    } catch {
+      // Skip files that cannot be read or written
+    }
   }
 
   async _collectFile(collector, targetPath) {
