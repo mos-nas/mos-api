@@ -1,74 +1,117 @@
-// In-memory login attempt tracker with separate counters for the password and MFA phases
-// Both counters use the same limits and are only reset after a fully successful login
+// In-memory login attempt tracker with per-user counters plus per-IP ceilings
+// User counters are only reset after a fully successful login of that user
+// IP ceilings use a 3x higher limit, never reset, and guard against distributed guessing
 // Resets on API restart (by design)
-// Cleanup happens lazily: expired entries are removed when the same IP tries again
+// Cleanup happens lazily: expired entries are removed when the same key tries again
+const jwt = require('jsonwebtoken');
+
 const passwordAttempts = new Map();
 const mfaAttempts = new Map();
+const passwordIpCeiling = new Map();
+const mfaIpCeiling = new Map();
 
-const createRateLimiter = (store) => (req, res, next) => {
-  const ip = req.headers['x-real-ip'] || req.ip;
+const IP_CEILING_MULTIPLIER = 3;
+
+const getLimits = (multiplier = 1) => ({
+  maxAttempts: (parseInt(process.env.RATE_LIMIT_MAX_LOGIN) || 5) * multiplier,
+  windowMs: (parseInt(process.env.RATE_LIMIT_LOGIN_WINDOW) || 15) * 60 * 1000,
+  blockDurationMs: (parseInt(process.env.RATE_LIMIT_LOGIN_BLOCK) || 30) * 60 * 1000
+});
+
+const trackAttempt = (store, key, limits) => {
   const now = Date.now();
-
-  const maxAttempts = parseInt(process.env.RATE_LIMIT_MAX_LOGIN) || 5;
-  const windowMs = (parseInt(process.env.RATE_LIMIT_LOGIN_WINDOW) || 15) * 60 * 1000;
-  const blockDurationMs = (parseInt(process.env.RATE_LIMIT_LOGIN_BLOCK) || 30) * 60 * 1000;
-
-  let record = store.get(ip);
+  let record = store.get(key);
 
   if (!record) {
     record = { attempts: [], blockedUntil: null };
-    store.set(ip, record);
+    store.set(key, record);
   }
 
-  // Check if IP is currently blocked
+  // Check if key is currently blocked
   if (record.blockedUntil && now < record.blockedUntil) {
-    const retryAfter = Math.ceil((record.blockedUntil - now) / 1000);
-    res.set('Retry-After', String(retryAfter));
-    return res.status(429).json({
-      error: 'Too many login attempts. Please try again later.',
-      retryAfter
-    });
+    return { retryAfter: Math.ceil((record.blockedUntil - now) / 1000) };
   }
 
   // If block has expired, reset record
   if (record.blockedUntil && now >= record.blockedUntil) {
     record = { attempts: [], blockedUntil: null };
-    store.set(ip, record);
+    store.set(key, record);
   }
 
   // Remove attempts outside the current window
-  record.attempts = record.attempts.filter(t => now - t < windowMs);
+  record.attempts = record.attempts.filter(t => now - t < limits.windowMs);
 
   // Check if max attempts reached within window
-  if (record.attempts.length >= maxAttempts) {
-    record.blockedUntil = now + blockDurationMs;
-    store.set(ip, record);
-    const retryAfter = Math.ceil(blockDurationMs / 1000);
-    res.set('Retry-After', String(retryAfter));
-    console.warn(`Login rate limit exceeded for IP ${ip} - blocked for ${blockDurationMs / 60000} minutes`);
-    return res.status(429).json({
-      error: 'Too many login attempts. Please try again later.',
-      retryAfter
-    });
+  if (record.attempts.length >= limits.maxAttempts) {
+    record.blockedUntil = now + limits.blockDurationMs;
+    store.set(key, record);
+    console.warn(`Login rate limit exceeded for ${key} - blocked for ${limits.blockDurationMs / 60000} minutes`);
+    return { retryAfter: Math.ceil(limits.blockDurationMs / 1000) };
   }
 
   // Track this attempt
   record.attempts.push(now);
-  store.set(ip, record);
+  return { remaining: limits.maxAttempts - record.attempts.length };
+};
 
-  // Pass remaining attempts to the route handler
-  res.locals.remainingLoginAttempts = maxAttempts - record.attempts.length;
+const sendBlocked = (res, retryAfter) => {
+  res.set('Retry-After', String(retryAfter));
+  return res.status(429).json({
+    error: 'Too many login attempts. Please try again later.',
+    retryAfter
+  });
+};
+
+const loginRateLimiter = (req, res, next) => {
+  const username = req.body && req.body.username ? String(req.body.username) : null;
+  const ip = req.headers['x-real-ip'] || req.ip;
+
+  if (username) {
+    const userResult = trackAttempt(passwordAttempts, username, getLimits());
+    if (userResult.retryAfter) {
+      return sendBlocked(res, userResult.retryAfter);
+    }
+    res.locals.remainingLoginAttempts = userResult.remaining;
+  }
+
+  const ipResult = trackAttempt(passwordIpCeiling, ip, getLimits(IP_CEILING_MULTIPLIER));
+  if (ipResult.retryAfter) {
+    return sendBlocked(res, ipResult.retryAfter);
+  }
+  if (res.locals.remainingLoginAttempts === undefined) {
+    res.locals.remainingLoginAttempts = ipResult.remaining;
+  }
 
   next();
 };
 
-const loginRateLimiter = createRateLimiter(passwordAttempts);
-const mfaRateLimiter = createRateLimiter(mfaAttempts);
-
-const resetLoginAttempts = (req) => {
+const mfaRateLimiter = (req, res, next) => {
   const ip = req.headers['x-real-ip'] || req.ip;
-  passwordAttempts.delete(ip);
-  mfaAttempts.delete(ip);
+  const payload = req.body && req.body.mfa_token ? jwt.decode(req.body.mfa_token) : null;
+  const userId = payload && payload.id ? String(payload.id) : null;
+
+  if (userId) {
+    const userResult = trackAttempt(mfaAttempts, userId, getLimits());
+    if (userResult.retryAfter) {
+      return sendBlocked(res, userResult.retryAfter);
+    }
+  }
+
+  const ipResult = trackAttempt(mfaIpCeiling, ip, getLimits(IP_CEILING_MULTIPLIER));
+  if (ipResult.retryAfter) {
+    return sendBlocked(res, ipResult.retryAfter);
+  }
+
+  next();
 };
 
-module.exports = { loginRateLimiter, mfaRateLimiter, resetLoginAttempts };
+const resetUserAttempts = (username, userId) => {
+  if (username) {
+    passwordAttempts.delete(username);
+  }
+  if (userId !== undefined && userId !== null) {
+    mfaAttempts.delete(String(userId));
+  }
+};
+
+module.exports = { loginRateLimiter, mfaRateLimiter, resetUserAttempts };

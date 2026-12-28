@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const userService = require('../services/user.service');
 const { authenticateToken, checkRole, getBootToken } = require('../middleware/auth.middleware');
-const { loginRateLimiter, mfaRateLimiter, resetLoginAttempts } = require('../middleware/login-rate-limit.middleware');
+const { loginRateLimiter, mfaRateLimiter, resetUserAttempts } = require('../middleware/login-rate-limit.middleware');
 
 /**
  * @swagger
@@ -329,7 +329,7 @@ router.post('/login', loginRateLimiter, async (req, res) => {
     const result = await userService.authenticate(username, password);
     // Only reset counters after a fully successful login - an MFA-pending login keeps counting
     if (!result.mfa_required) {
-      resetLoginAttempts(req);
+      resetUserAttempts(username, result.user && result.user.id);
     }
     res.json(result);
   } catch (error) {
@@ -416,7 +416,7 @@ router.post('/mfa', mfaRateLimiter, async (req, res) => {
     }
 
     const result = await userService.verifyMfa(mfa_token, code);
-    resetLoginAttempts(req);
+    resetUserAttempts(result.user.username, result.user.id);
     res.json(result);
   } catch (error) {
     res.status(401).json({ error: error.message });
