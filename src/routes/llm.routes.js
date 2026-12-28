@@ -1,4 +1,5 @@
 const express = require('express');
+const { checkRole } = require('../middleware/auth.middleware');
 const router = express.Router();
 
 // LLM counts as offline after this long without a heartbeat.
@@ -98,7 +99,7 @@ function refreshActiveState() {
  *       401:
  *         description: Unauthorized
  */
-router.get('/status', (req, res) => {
+router.get('/status', checkRole(['admin']), (req, res) => {
   refreshActiveState();
   res.json({
     active: containerState.active,
@@ -134,7 +135,7 @@ router.get('/status', (req, res) => {
  *       401:
  *         description: Unauthorized
  */
-router.post('/chat', async (req, res) => {
+router.post('/chat', checkRole(['admin']), async (req, res) => {
   if (!refreshActiveState()) {
     return res.status(503).json({
       error: 'LLM not available'

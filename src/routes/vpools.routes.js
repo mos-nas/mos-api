@@ -372,7 +372,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
  *               $ref: '#/components/schemas/Error'
  */
 // Mount vpool
-router.post('/:id/mount', authenticateToken, async (req, res) => {
+router.post('/:id/mount', authenticateToken, checkRole(['admin']), async (req, res) => {
   try {
     const result = await vpoolsService.mountVpoolById(req.params.id, req.user);
     res.json(result);
@@ -429,7 +429,7 @@ router.post('/:id/mount', authenticateToken, async (req, res) => {
  *               $ref: '#/components/schemas/Error'
  */
 // Unmount vpool
-router.post('/:id/unmount', authenticateToken, async (req, res) => {
+router.post('/:id/unmount', authenticateToken, checkRole(['admin']), async (req, res) => {
   try {
     const { force = false } = req.body || {};
     const result = await vpoolsService.unmountVpoolById(req.params.id, { force });

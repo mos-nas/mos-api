@@ -2334,7 +2334,7 @@ router.post('/nonraid/addparity', checkRole(['admin']), async (req, res) => {
  *               $ref: '#/components/schemas/Error'
  */
 // Mount pool
-router.post('/:id/mount', authenticateToken, async (req, res) => {
+router.post('/:id/mount', authenticateToken, checkRole(['admin']), async (req, res) => {
   try {
     const { id } = req.params;
     const { passphrase, mountOptions } = req.body || {};
@@ -2414,7 +2414,7 @@ router.post('/:id/mount', authenticateToken, async (req, res) => {
  *               $ref: '#/components/schemas/Error'
  */
 // Unmount pool
-router.post('/:id/unmount', authenticateToken, async (req, res) => {
+router.post('/:id/unmount', authenticateToken, checkRole(['admin']), async (req, res) => {
   try {
     const { id } = req.params;
     const { force = false } = req.body || {};
