@@ -14,6 +14,8 @@
  * - error: Error occurred
  */
 
+const { isValidDeviceName } = require('../utils/validation');
+
 class DisksWebSocketManager {
   constructor(io, disksService) {
     this.io = io;
@@ -37,7 +39,8 @@ class DisksWebSocketManager {
     // Subscribe to disk updates
     socket.on('subscribe-disks', async (data) => {
       try {
-        const { token, devices = [], includeTemperature = true } = data;
+        const { token, devices: requestedDevices = [], includeTemperature = true } = data;
+        const devices = requestedDevices.filter(isValidDeviceName);
 
         // Authenticate user
         const authResult = await this.authenticateUser(token);
@@ -103,7 +106,8 @@ class DisksWebSocketManager {
     // Get immediate disk data (one-time request)
     socket.on('get-disks', async (data) => {
       try {
-        const { token, devices = [], includeTemperature = false } = data;
+        const { token, devices: requestedDevices = [], includeTemperature = false } = data;
+        const devices = requestedDevices.filter(isValidDeviceName);
 
         // Authenticate user
         const authResult = await this.authenticateUser(token);

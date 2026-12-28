@@ -265,17 +265,21 @@ class UserService {
       throw new Error('Username already exists');
     }
 
+    // Usernames end up in shell commands (useradd, id, pdbedit), keep them strict
+    if (!/^[a-zA-Z0-9_-]+$/.test(username)) {
+      throw new Error('Username can only contain letters, numbers, underscores and hyphens');
+    }
+
+    // Reject names of accounts that exist outside MOS (system accounts like
+    // root, backup or sshd) before anything is created
+    if (await this._userExists(username)) {
+      throw new Error('Username is already used by a system account');
+    }
+
     // Validate role
     const allowedRoles = ['admin', 'user', 'samba_only'];
     if (!allowedRoles.includes(role)) {
       throw new Error('Invalid role. Allowed roles: admin, user, samba_only');
-    }
-
-    // Validate username for SMB users
-    if (samba_user || role === 'samba_only') {
-      if (!/^[a-zA-Z0-9_-]+$/.test(username)) {
-        throw new Error('Username can only contain letters, numbers, underscores and hyphens');
-      }
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -952,29 +956,32 @@ class UserService {
    * @returns {Promise<boolean>} Success status
    */
   async _createLinuxUserOnly(username, password, gid = 500) {
-    try {
-      // Check if user already exists
-      const userExists = await this._userExists(username);
-      if (userExists) {
-        throw new Error(`Linux user '${username}' already exists`);
-      }
+    // Pre-check outside try/catch: an already existing account (possibly a
+    // system account) must never be removed by the cleanup below
+    const userExists = await this._userExists(username);
+    if (userExists) {
+      throw new Error(`Linux user '${username}' already exists`);
+    }
 
+    let createdLinuxUser = false;
+
+    try {
       // Create Linux user
       await this._createLinuxUser(username, gid);
+      createdLinuxUser = true;
 
       // Copy system files to boot config
       await this._copySystemFiles();
 
       return true;
     } catch (error) {
-      // Cleanup on error
-      try {
-        const userExists = await this._userExists(username);
-        if (userExists) {
+      // Cleanup on error - only delete the Linux user created by this call
+      if (createdLinuxUser) {
+        try {
           await this._deleteLinuxUser(username);
+        } catch (cleanupError) {
+          console.error(`Cleanup error: ${cleanupError.message}`);
         }
-      } catch (cleanupError) {
-        console.error(`Cleanup error: ${cleanupError.message}`);
       }
 
       throw error;
@@ -1076,15 +1083,16 @@ class UserService {
    * @returns {Promise<boolean>} Success status
    */
   async _createSmbUser(username, password, gid = 500) {
+    // Pre-check outside try/catch: an already existing SMB account must
+    // never be removed by the cleanup below
+    const smbUserExists = await this._smbUserExists(username);
+    if (smbUserExists) {
+      throw new Error(`SMB user '${username}' already exists`);
+    }
+
     let createdLinuxUser = false;
 
     try {
-      // Check if SMB user already exists
-      const smbUserExists = await this._smbUserExists(username);
-      if (smbUserExists) {
-        throw new Error(`SMB user '${username}' already exists`);
-      }
-
       // Check if Linux user exists
       const linuxUserExists = await this._userExists(username);
 

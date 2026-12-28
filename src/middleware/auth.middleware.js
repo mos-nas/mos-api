@@ -25,9 +25,11 @@ const ALWAYS_ALLOWED_PATHS = [
 // Resources that readonly tokens should never access.
 const SENSITIVE_RESOURCES = ['auth', 'users'];
 
-// Derive the resource name from the request URL (first segment after /api/v1/)
+// Derive the resource name from the request URL (first segment after /api/v1/).
+// Lower-cased because Express route matching is case-insensitive, so e.g.
+// /AUTH/... would otherwise bypass the sensitive-resource check below.
 const deriveResource = (req) => {
-  const pathOnly = (req.originalUrl || '').split('?')[0];
+  const pathOnly = (req.originalUrl || '').split('?')[0].toLowerCase();
   const match = pathOnly.match(/^\/api\/v1\/([^/]+)/);
   return match ? match[1] : '';
 };
@@ -86,7 +88,7 @@ const authenticateToken = async (req, res, next) => {
       req.user = adminTokenData;
 
       // Enforce token permissions (null/full = unrestricted, backwards compatible)
-      const pathOnly = (req.originalUrl || '').split('?')[0].replace(/\/+$/, '');
+      const pathOnly = (req.originalUrl || '').split('?')[0].replace(/\/+$/, '').toLowerCase();
       if (!ALWAYS_ALLOWED_PATHS.includes(pathOnly)) {
         const resource = deriveResource(req);
         const action = deriveAction(req.method);

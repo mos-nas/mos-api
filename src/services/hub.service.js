@@ -1,9 +1,10 @@
 const fs = require('fs').promises;
 const path = require('path');
 const os = require('os');
-const { exec } = require('child_process');
+const { exec, execFile } = require('child_process');
 const util = require('util');
 const execPromise = util.promisify(exec);
+const execFilePromise = util.promisify(execFile);
 const axios = require('axios');
 
 class HubService {
@@ -532,9 +533,16 @@ class HubService {
       // Create owner directory if needed
       await fs.mkdir(path.dirname(fullPath), { recursive: true });
 
-      // Try to get GitHub token for private repos
+      // Try to get GitHub token for private repos (exact host match only,
+      // so the token never leaks to look-alike hosts like github.example.com)
       let cloneUrl = url;
-      if (url.includes('github.com') || url.includes('github.')) {
+      let hostname = '';
+      try {
+        hostname = new URL(url).hostname;
+      } catch {
+        hostname = '';
+      }
+      if (hostname === 'github.com') {
         try {
           const mosService = require('./mos.service');
           const tokens = await mosService.getTokens();
@@ -547,8 +555,10 @@ class HubService {
       }
 
       // Clone with full history, no interactive prompts
-      const cmd = `GIT_TERMINAL_PROMPT=0 git clone "${cloneUrl}" "${fullPath}" 2>&1`;
-      await execPromise(cmd, { timeout: 120000 });
+      await execFilePromise('git', ['clone', cloneUrl, fullPath], {
+        timeout: 120000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+      });
 
       return { success: true, folder: folderPath };
     } catch (error) {
@@ -1087,12 +1097,8 @@ class HubService {
   async _parseComposeImages(composePath) {
     try {
       // Get all services with their container_name (or service name) and image
-      const cmd = `yq '.services | to_entries | map({
-        "name": ((.value.container_name // .key)),
-        "image": .value.image
-      })' "${composePath}" 2>/dev/null`;
-
-      const { stdout } = await execPromise(cmd);
+      const filter = '.services | to_entries | map({ "name": ((.value.container_name // .key)), "image": .value.image })';
+      const { stdout } = await execFilePromise('yq', [filter, composePath]);
       const services = JSON.parse(stdout);
 
       const images = {};
@@ -1116,14 +1122,19 @@ class HubService {
    */
   async _getGitTimestamps(filePath, repoPath) {
     try {
-      // Get first commit timestamp (created)
-      const createdCmd = `git log --format=%ct --diff-filter=A --follow -- "${filePath}" | tail -1`;
-      const { stdout: createdOut } = await execPromise(createdCmd, { cwd: repoPath });
-      const created_at = createdOut.trim() ? parseInt(createdOut.trim(), 10) : null;
+      // Get first commit timestamp (created) - last line of the full history
+      const { stdout: createdOut } = await execFilePromise(
+        'git', ['log', '--format=%ct', '--diff-filter=A', '--follow', '--', filePath],
+        { cwd: repoPath }
+      );
+      const createdLines = createdOut.trim().split('\n');
+      const created_at = createdOut.trim() ? parseInt(createdLines[createdLines.length - 1], 10) : null;
 
       // Get last commit timestamp (updated)
-      const updatedCmd = `git log -1 --format=%ct -- "${filePath}"`;
-      const { stdout: updatedOut } = await execPromise(updatedCmd, { cwd: repoPath });
+      const { stdout: updatedOut } = await execFilePromise(
+        'git', ['log', '-1', '--format=%ct', '--', filePath],
+        { cwd: repoPath }
+      );
       const updated_at = updatedOut.trim() ? parseInt(updatedOut.trim(), 10) : null;
 
       return { created_at, updated_at };

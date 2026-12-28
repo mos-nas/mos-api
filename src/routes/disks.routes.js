@@ -3,6 +3,14 @@ const router = express.Router();
 const disksService = require('../services/disks.service');
 const smartService = require('../services/smart.service');
 const { checkRole, authenticateToken } = require('../middleware/auth.middleware');
+const { isValidDeviceName, isValidMountOptions } = require('../utils/validation');
+
+router.param('device', (req, res, next, value) => {
+  if (!isValidDeviceName(value)) {
+    return res.status(400).json({ error: `Invalid device name: ${value}` });
+  }
+  next();
+});
 
 /**
  * @swagger
@@ -1708,6 +1716,10 @@ router.post('/wake', checkRole(['admin']), async (req, res) => {
       });
     }
 
+    if (!devices.every(isValidDeviceName)) {
+      return res.status(400).json({ error: 'devices array contains an invalid device name' });
+    }
+
     const result = await disksService.wakeMultipleDisks(devices);
     res.json(result);
   } catch (error) {
@@ -1777,6 +1789,10 @@ router.post('/sleep', checkRole(['admin']), async (req, res) => {
       return res.status(400).json({
         error: 'devices array is required and must not be empty'
       });
+    }
+
+    if (!devices.every(isValidDeviceName)) {
+      return res.status(400).json({ error: 'devices array contains an invalid device name' });
     }
 
     // Validate mode parameter
@@ -1866,6 +1882,10 @@ router.post('/power/status', checkRole(['admin']), async (req, res) => {
       });
     }
 
+    if (!devices.every(isValidDeviceName)) {
+      return res.status(400).json({ error: 'devices array contains an invalid device name' });
+    }
+
     const result = await disksService.getMultipleDisksPowerStatus(devices);
     res.json(result);
   } catch (error) {
@@ -1938,9 +1958,9 @@ router.post('/power/manage', checkRole(['admin']), async (req, res) => {
   try {
     const { device, check = true } = req.body;
 
-    if (!device || typeof device !== 'string') {
+    if (!device || typeof device !== 'string' || !isValidDeviceName(device)) {
       return res.status(400).json({
-        error: 'device must be specified as a string'
+        error: 'device must be specified as a valid device name'
       });
     }
 
@@ -2151,6 +2171,11 @@ router.get('/unassigned', authenticateToken, async (req, res) => {
 router.post('/:device/mount', checkRole(['admin']), async (req, res) => {
   try {
     const { mountOptions } = req.body;
+
+    if (mountOptions && !isValidMountOptions(mountOptions)) {
+      return res.status(400).json({ error: 'Invalid mount options' });
+    }
+
     const options = { mountOptions };
 
     const result = await disksService.mountDevice(req.params.device, options);

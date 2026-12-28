@@ -59,6 +59,12 @@ const remotesService = new RemotesService();
  *           nullable: true
  *           description: Group ID for mount (null means root)
  *           example: 500
+ *         options:
+ *           type: array
+ *           items:
+ *             type: string
+ *           description: Additional mount options appended last to the mount command (override defaults). Entries duplicating managed fields (uid=, gid=, SMB vers=) are filtered out
+ *           example: ["noserverino", "actimeo=10"]
  *         auto_mount:
  *           type: boolean
  *           description: Whether to auto-mount on boot
@@ -122,6 +128,12 @@ const remotesService = new RemotesService();
  *           nullable: true
  *           description: Group ID for mount (null means root)
  *           example: 500
+ *         options:
+ *           type: array
+ *           items:
+ *             type: string
+ *           description: Additional mount options appended last to the mount command (override defaults). Entries duplicating managed fields (uid=, gid=, SMB vers=) are filtered out
+ *           example: ["noserverino", "actimeo=10"]
  *         auto_mount:
  *           type: boolean
  *           description: Whether to auto-mount on boot
@@ -279,6 +291,7 @@ router.get('/:id', authenticateToken, checkRole(['admin']), async (req, res) => 
  *                 version: "3.0"
  *                 uid: 500
  *                 gid: 500
+ *                 options: ["noserverino"]
  *                 auto_mount: true
  *             nfs_share:
  *               summary: NFS Share Example

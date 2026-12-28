@@ -148,6 +148,45 @@ class RemotesService {
     if (!serverRegex.test(data.server)) {
       throw new Error('Invalid server format');
     }
+
+    // Validate custom mount options (string or array of option strings)
+    if (data.options !== undefined && data.options !== null) {
+      const rawOptions = Array.isArray(data.options) ? data.options : String(data.options).split(',');
+      for (const opt of rawOptions) {
+        const trimmed = opt.toString().trim();
+        if (trimmed && !/^[a-zA-Z0-9=._-]+$/.test(trimmed)) {
+          throw new Error(`Invalid mount option: ${trimmed}`);
+        }
+      }
+    }
+  }
+
+  /**
+   * Normalize mount options: accept string or array, filter out options stored as fields
+   * @param {string|Array} value - Raw options value
+   * @param {string} type - Remote type ('smb' or 'nfs')
+   * @returns {Array} Array of option strings
+   * @private
+   */
+  _normalizeOptions(value, type) {
+    if (!value) return [];
+    let options;
+    if (Array.isArray(value)) {
+      options = value;
+    } else if (typeof value === 'string' && value.trim()) {
+      options = value.split(',');
+    } else {
+      return [];
+    }
+    return options
+      .map(o => o.trim())
+      .filter(o => o)
+      .filter(o => {
+        // uid/gid are stored as fields, SMB version is stored as 'version' field
+        if (o.startsWith('uid=') || o.startsWith('gid=')) return false;
+        if (type === 'smb' && o.startsWith('vers=')) return false;
+        return true;
+      });
   }
 
   /**
@@ -367,6 +406,7 @@ class RemotesService {
         version: data.version || (data.type === 'smb' ? '3.0' : null),
         uid: data.uid !== undefined ? data.uid : null,
         gid: data.gid !== undefined ? data.gid : null,
+        options: this._normalizeOptions(data.options, data.type),
         auto_mount: data.auto_mount || false
       };
 
@@ -438,6 +478,7 @@ class RemotesService {
       if (updateData.version) remote.version = updateData.version;
       if (updateData.uid !== undefined) remote.uid = updateData.uid;
       if (updateData.gid !== undefined) remote.gid = updateData.gid;
+      if (updateData.options !== undefined) remote.options = this._normalizeOptions(updateData.options, remote.type);
       if (updateData.auto_mount !== undefined) remote.auto_mount = updateData.auto_mount;
 
       remotes[remoteIndex] = remote;
@@ -555,6 +596,9 @@ class RemotesService {
 
       let mountCommand;
 
+      // User-defined options are appended last so they override preceding defaults
+      const customOptions = remote.options && remote.options.length > 0 ? `,${remote.options.join(',')}` : '';
+
       if (remote.type === 'smb') {
         // Build SMB mount command
         const server = resolvedServer;
@@ -584,6 +628,8 @@ class RemotesService {
           options += `,gid=${remote.gid}`;
         }
 
+        options += customOptions;
+
         mountCommand = `mount -t cifs //${server}/${share} "${mountPath}" -o ${options}`;
       } else if (remote.type === 'nfs') {
         // Build NFS mount command
@@ -599,6 +645,8 @@ class RemotesService {
         if (remote.gid !== null) {
           options += `,gid=${remote.gid}`;
         }
+
+        options += customOptions;
 
         // Normalize share path: ensure exactly one leading slash
         const nfsExportPath = share.startsWith('/') ? share : `/${share}`;

@@ -8,6 +8,7 @@ const zramService = require('../services/zram.service');
 const swapService = require('../services/swap.service');
 const pluginsService = require('../services/plugins.service');
 const { checkRole } = require('../middleware/auth.middleware');
+const { isValidationError } = require('../utils/validation');
 
 /**
  * @swagger
@@ -2751,7 +2752,7 @@ router.post('/settings/system', async (req, res) => {
     const updated = await mosService.updateSystemSettings(req.body);
     res.json(updated);
   } catch (error) {
-    if (error.message.startsWith('Ungültiger')) {
+    if (isValidationError(error)) {
       return res.status(400).json({ error: error.message });
     }
     res.status(500).json({ error: error.message });

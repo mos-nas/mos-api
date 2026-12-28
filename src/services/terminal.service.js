@@ -121,13 +121,15 @@ class TerminalService {
       let tailSize = 0;
       const maxTailSize = 200000;
 
-      ptyProcess.on('data', (data) => {
+      const tailData = (data) => {
         tailBuffer.push(data);
         tailSize += Buffer.byteLength(data, 'utf8');
         while (tailSize > maxTailSize && tailBuffer.length > 1) {
           tailSize -= Buffer.byteLength(tailBuffer.shift(), 'utf8');
         }
-      });
+      };
+
+      ptyProcess.on('data', tailData);
 
       // Session saved
       const session = {
@@ -136,7 +138,8 @@ class TerminalService {
         startTime: new Date(),
         outputBuffer,
         bufferData,
-        tailBuffer
+        tailBuffer,
+        tailData
       };
 
       this.sessions.set(sessionId, session);

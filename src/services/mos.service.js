@@ -11,6 +11,7 @@ const hubService = require('./hub.service');
 const systemService = require('./system.service');
 const swapService = require('./swap.service');
 const { SUPPORTER_PUBLIC_KEY } = require('../config/supporter');
+const { isValidationError } = require('../utils/validation');
 const llmModule = require('../routes/llm.routes');
 
 const AUTO_UPDATE_CANCEL_FILE = '/var/mos/auto_update_canceled';
@@ -4203,7 +4204,7 @@ class MosService {
         return ['ondemand', 'performance', 'powersave', 'conservative'];
       }
     } catch (error) {
-      throw new Error(`Fehler beim Abrufen der verfügbaren Governors: ${error.message}`);
+      throw new Error(`Failed to retrieve available governors: ${error.message}`);
     }
   }
 
@@ -4426,7 +4427,7 @@ class MosService {
       if (error.code === 'ENOENT') {
         throw new Error('system.json nicht gefunden');
       }
-      throw new Error(`Fehler beim Lesen der system.json: ${error.message}`);
+      throw new Error(`Failed to read system.json: ${error.message}`);
     }
   }
 
@@ -4471,7 +4472,7 @@ class MosService {
 
       for (const key of Object.keys(updates)) {
         if (!allowed.includes(key)) {
-          throw new Error(`Ungültiges Feld: ${key}`);
+          throw new Error(`Invalid field: ${key}`);
         }
 
         if (key === 'ntp') {
@@ -4657,7 +4658,7 @@ class MosService {
               for (const proto of ['http', 'https']) {
                 const port = updates.webui.ports[proto];
                 if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
-                  throw new Error(`Ungültiger WebUI-Port (${proto}): ${port}. Muss eine ganze Zahl zwischen 1 und 65535 sein.`);
+                  throw new Error(`Invalid WebUI port (${proto}): ${port}. Must be an integer between 1 and 65535.`);
                 }
               }
               // Check if http port changed
@@ -4971,10 +4972,10 @@ class MosService {
 
       return current;
     } catch (error) {
-      if (error.message.startsWith('Ungültiges Feld') || error.message.startsWith('Ungültiger')) {
+      if (isValidationError(error)) {
         throw error;
       }
-      throw new Error(`Fehler beim Schreiben der system.json: ${error.message}`);
+      throw new Error(`Failed to write system.json: ${error.message}`);
     }
   }
 
@@ -5001,7 +5002,7 @@ class MosService {
       }
       return keymaps.sort();
     } catch (error) {
-      throw new Error('Fehler beim Lesen der Keymaps: ' + error.message);
+      throw new Error('Failed to read keymaps: ' + error.message);
     }
   }
 
@@ -5585,7 +5586,7 @@ lxc.net.0.hwaddr = 00:16:3e:xx:xx:xx
 
       return result;
     } catch (error) {
-      throw new Error(`Fehler beim Abrufen des Service-Status: ${error.message}`);
+      throw new Error(`Failed to get service status: ${error.message}`);
     }
   }
 

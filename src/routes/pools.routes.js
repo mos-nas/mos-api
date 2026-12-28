@@ -4,6 +4,7 @@ const { checkRole, authenticateToken } = require('../middleware/auth.middleware'
 const PoolsService = require('../services/pools.service');
 const disksService = require('../services/disks.service');
 const smartService = require('../services/smart.service');
+const { isValidMountOptions } = require('../utils/validation');
 
 // Initialize pools service for all operations
 const poolsService = new PoolsService();
@@ -2337,6 +2338,10 @@ router.post('/:id/mount', authenticateToken, async (req, res) => {
   try {
     const { id } = req.params;
     const { passphrase, mountOptions } = req.body || {};
+
+    if (mountOptions && !isValidMountOptions(mountOptions)) {
+      return res.status(400).json({ error: 'Invalid mount options' });
+    }
 
     // Get the pool first to determine the appropriate service
     const pools = await poolsService.listPools({}, req.user);
