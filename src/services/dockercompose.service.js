@@ -111,12 +111,15 @@ async function execComposeWithAuth(command, options = {}) {
 class DockerComposeService {
 
   /**
-   * Normalize webui URL: convert [IP] to [ADDRESS], null/empty to null
+   * Normalize webui URL: convert [IP] to [ADDRESS], null/empty/non-http(s) to null.
+   * Only http(s) URLs are kept so stored values can never carry javascript:/data:
+   * payloads that the frontend would open in the MOS origin.
    * @param {string|null|undefined} webui - Raw webui value
    * @returns {string|null} Normalized webui or null
    */
   _normalizeWebui(webui) {
     if (webui === null || webui === undefined || webui === '') return null;
+    if (typeof webui !== 'string' || !/^https?:\/\//i.test(webui)) return null;
     let normalized = webui;
     if (normalized.includes('[IP]')) {
       normalized = normalized.replace(/\[IP\]/g, '[ADDRESS]');
@@ -682,7 +685,7 @@ class DockerComposeService {
         }
         // Preserve existing webui if not explicitly set
         if (composeContainers[existingIndex].webui !== undefined) {
-          existingWebui = composeContainers[existingIndex].webui;
+          existingWebui = this._normalizeWebui(composeContainers[existingIndex].webui);
         }
         // Preserve existing no_autoupdate if not explicitly set
         if (composeContainers[existingIndex].no_autoupdate !== undefined) {
@@ -1174,7 +1177,7 @@ class DockerComposeService {
           // Get autostart, webui and no_autoupdate from compose-containers
           const stackEntry = composeContainers.find(s => s.stack === entry.name);
           const autostart = stackEntry ? (stackEntry.autostart || false) : false;
-          const webui = stackEntry ? (stackEntry.webui || null) : null;
+          const webui = stackEntry ? this._normalizeWebui(stackEntry.webui) : null;
           const noAutoupdate = stackEntry ? (stackEntry.no_autoupdate === true) : false;
 
           // Running = all containers in the stack are running
@@ -1285,7 +1288,7 @@ class DockerComposeService {
       const composeContainers = await this._readComposeContainers();
       const stackEntry = composeContainers.find(s => s.stack === name);
       const autostart = stackEntry ? (stackEntry.autostart || false) : false;
-      const webui = stackEntry ? (stackEntry.webui || null) : null;
+      const webui = stackEntry ? this._normalizeWebui(stackEntry.webui) : null;
       const noAutoupdate = stackEntry ? (stackEntry.no_autoupdate === true) : false;
 
       // Running = all containers in the stack are running
@@ -1439,7 +1442,7 @@ class DockerComposeService {
       const composeContainers = await this._readComposeContainers();
       const stackEntry = composeContainers.find(s => s.stack === name);
       const currentAutostart = stackEntry ? stackEntry.autostart : false;
-      const currentWebui = stackEntry ? stackEntry.webui : null;
+      const currentWebui = stackEntry ? this._normalizeWebui(stackEntry.webui) : null;
       const currentNoAutoupdate = stackEntry ? (stackEntry.no_autoupdate === true) : false;
 
       // Combine output from down and up operations
@@ -1993,7 +1996,7 @@ class DockerComposeService {
         const composeContainers = await this._readComposeContainers();
         const stackEntry = composeContainers.find(s => s.stack === name);
         autostart = stackEntry ? (stackEntry.autostart || false) : false;
-        webui = stackEntry ? (stackEntry.webui || null) : null;
+        webui = stackEntry ? this._normalizeWebui(stackEntry.webui) : null;
         noAutoupdate = stackEntry ? (stackEntry.no_autoupdate === true) : false;
       }
 
