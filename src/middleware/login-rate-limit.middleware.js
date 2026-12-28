@@ -1,9 +1,11 @@
-// In-memory login attempt tracker
+// In-memory login attempt tracker with separate counters for the password and MFA phases
+// Both counters use the same limits and are only reset after a fully successful login
 // Resets on API restart (by design)
 // Cleanup happens lazily: expired entries are removed when the same IP tries again
-const loginAttempts = new Map();
+const passwordAttempts = new Map();
+const mfaAttempts = new Map();
 
-const loginRateLimiter = (req, res, next) => {
+const createRateLimiter = (store) => (req, res, next) => {
   const ip = req.headers['x-real-ip'] || req.ip;
   const now = Date.now();
 
@@ -11,11 +13,11 @@ const loginRateLimiter = (req, res, next) => {
   const windowMs = (parseInt(process.env.RATE_LIMIT_LOGIN_WINDOW) || 15) * 60 * 1000;
   const blockDurationMs = (parseInt(process.env.RATE_LIMIT_LOGIN_BLOCK) || 30) * 60 * 1000;
 
-  let record = loginAttempts.get(ip);
+  let record = store.get(ip);
 
   if (!record) {
     record = { attempts: [], blockedUntil: null };
-    loginAttempts.set(ip, record);
+    store.set(ip, record);
   }
 
   // Check if IP is currently blocked
@@ -31,7 +33,7 @@ const loginRateLimiter = (req, res, next) => {
   // If block has expired, reset record
   if (record.blockedUntil && now >= record.blockedUntil) {
     record = { attempts: [], blockedUntil: null };
-    loginAttempts.set(ip, record);
+    store.set(ip, record);
   }
 
   // Remove attempts outside the current window
@@ -40,7 +42,7 @@ const loginRateLimiter = (req, res, next) => {
   // Check if max attempts reached within window
   if (record.attempts.length >= maxAttempts) {
     record.blockedUntil = now + blockDurationMs;
-    loginAttempts.set(ip, record);
+    store.set(ip, record);
     const retryAfter = Math.ceil(blockDurationMs / 1000);
     res.set('Retry-After', String(retryAfter));
     console.warn(`Login rate limit exceeded for IP ${ip} - blocked for ${blockDurationMs / 60000} minutes`);
@@ -52,7 +54,7 @@ const loginRateLimiter = (req, res, next) => {
 
   // Track this attempt
   record.attempts.push(now);
-  loginAttempts.set(ip, record);
+  store.set(ip, record);
 
   // Pass remaining attempts to the route handler
   res.locals.remainingLoginAttempts = maxAttempts - record.attempts.length;
@@ -60,9 +62,13 @@ const loginRateLimiter = (req, res, next) => {
   next();
 };
 
+const loginRateLimiter = createRateLimiter(passwordAttempts);
+const mfaRateLimiter = createRateLimiter(mfaAttempts);
+
 const resetLoginAttempts = (req) => {
   const ip = req.headers['x-real-ip'] || req.ip;
-  loginAttempts.delete(ip);
+  passwordAttempts.delete(ip);
+  mfaAttempts.delete(ip);
 };
 
-module.exports = { loginRateLimiter, resetLoginAttempts };
+module.exports = { loginRateLimiter, mfaRateLimiter, resetLoginAttempts };

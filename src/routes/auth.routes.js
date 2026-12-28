@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const userService = require('../services/user.service');
 const { authenticateToken, checkRole, getBootToken } = require('../middleware/auth.middleware');
-const { loginRateLimiter, resetLoginAttempts } = require('../middleware/login-rate-limit.middleware');
+const { loginRateLimiter, mfaRateLimiter, resetLoginAttempts } = require('../middleware/login-rate-limit.middleware');
 
 /**
  * @swagger
@@ -327,7 +327,10 @@ router.post('/login', loginRateLimiter, async (req, res) => {
   try {
     const { username, password } = req.body;
     const result = await userService.authenticate(username, password);
-    resetLoginAttempts(req);
+    // Only reset counters after a fully successful login - an MFA-pending login keeps counting
+    if (!result.mfa_required) {
+      resetLoginAttempts(req);
+    }
     res.json(result);
   } catch (error) {
     const remaining = res.locals.remainingLoginAttempts;
@@ -384,8 +387,27 @@ router.post('/login', loginRateLimiter, async (req, res) => {
  *           application/json:
  *             schema:
  *               $ref: '#/components/schemas/Error'
+ *       429:
+ *         description: Too many MFA attempts
+ *         headers:
+ *           Retry-After:
+ *             description: Seconds until the block expires
+ *             schema:
+ *               type: integer
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 error:
+ *                   type: string
+ *                   example: "Too many login attempts. Please try again later."
+ *                 retryAfter:
+ *                   type: integer
+ *                   description: Seconds until the block expires
+ *                   example: 1800
  */
-router.post('/mfa', loginRateLimiter, async (req, res) => {
+router.post('/mfa', mfaRateLimiter, async (req, res) => {
   try {
     const { mfa_token, code } = req.body;
 
