@@ -213,6 +213,12 @@ class LxcService {
     }
   }
 
+  _normalizeWebui(webui) {
+    if (webui === null || webui === undefined || webui === '') return null;
+    if (typeof webui !== 'string' || !/^https?:\/\//i.test(webui)) return null;
+    return webui.includes('[IP]') ? webui.replace(/\[IP\]/g, '[ADDRESS]') : webui;
+  }
+
   /**
    * Read container config file ONCE and extract all fields in a single pass
    * Replaces multiple individual sync reads of the same config file
@@ -247,14 +253,7 @@ class LxcService {
 
       // Parse webui
       const webuiMatch = configContent.match(/^#container_webui=(.*)$/m);
-      let webui = null;
-      if (webuiMatch && webuiMatch[1]) {
-        webui = webuiMatch[1].trim();
-        if (webui.includes('[IP]')) {
-          webui = webui.replace(/\[IP\]/g, '[ADDRESS]');
-        }
-        webui = webui || null;
-      }
+      const webui = this._normalizeWebui(webuiMatch ? webuiMatch[1].trim() : null);
 
       // Parse rootfs for btrfs detection
       const rootfsMatch = configContent.match(/^lxc\.rootfs\.path\s*=\s*(.+)$/m);
@@ -1130,12 +1129,7 @@ lxc.mount.auto = cgroup:mixed:force
       const webuiMatch = configContent.match(/^#container_webui=(.*)$/m);
 
       if (webuiMatch && webuiMatch[1]) {
-        let webui = webuiMatch[1].trim();
-        // Convert [IP] to [ADDRESS] for consistency with compose containers
-        if (webui.includes('[IP]')) {
-          webui = webui.replace(/\[IP\]/g, '[ADDRESS]');
-        }
-        return webui || null;
+        return this._normalizeWebui(webuiMatch[1].trim());
       }
 
       return null;
