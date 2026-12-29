@@ -28,6 +28,10 @@ class BcachefsHelpers {
     return CACHE_MODES;
   }
 
+  static get COMPRESSION_TYPES() {
+    return COMPRESSION_TYPES;
+  }
+
   /**
    * Build the bcachefs device label for a group/slot pair
    * Labels are derived instead of persisted, like LUKS mapper names

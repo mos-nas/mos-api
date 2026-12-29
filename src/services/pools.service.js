@@ -3379,6 +3379,9 @@ class PoolsService {
         }
       }
 
+      // Reject pool members and mounted devices before parted wipes them
+      await this._assertDevicesUnused(devices);
+
       // Create mount point
       const mountPoint = path.join(this.mountBasePath, name);
       await this._createDirectoryWithOwnership(mountPoint, this.defaultOwnership);
@@ -3592,8 +3595,16 @@ class PoolsService {
     try {
       // Validate inputs
       if (!name) throw new Error('Pool name is required');
-      await PoolHelpers.assertGlobalPoolNameAvailable(name);
+      PoolHelpers.validatePoolName(name);
       await this._assertBcachefsAvailable();
+
+      const pools = await this._readPools();
+
+      // External ZFS pools are not in pools.json but share the /mnt/<name> namespace
+      if (pools.some(p => p.name === name) || (await this._zfsPoolNameExists(name))) {
+        throw new Error(`Pool with name "${name}" already exists`);
+      }
+      await PoolHelpers.assertNameNotInVpools(name);
 
       if (!Array.isArray(devices) || devices.length === 0) {
         throw new Error('At least one data device is required for a bcachefs pool');
@@ -3612,8 +3623,6 @@ class PoolsService {
         PoolHelpers.validateEncryptionOptions(options);
       }
 
-      const pools = await this._readPools();
-
       // Check each device
       for (const device of [...devices, ...cacheDevices]) {
         PoolHelpers.validateDevicePath(device);
@@ -3627,6 +3636,9 @@ class PoolsService {
           throw new Error(`Device ${device} is already mounted at ${mountStatus.mountPoint}`);
         }
       }
+
+      // Reject pool members and mounted devices before parted wipes them
+      await this._assertDevicesUnused([...devices, ...cacheDevices]);
 
       reservedDisks = await this._reserveDisks([...devices, ...cacheDevices]);
 
@@ -3819,14 +3831,20 @@ class PoolsService {
       throw new Error('format: true is required when adding devices to bcachefs pools');
     }
 
+    if (options.group !== undefined && ![BcachefsHelpers.DATA_GROUP, BcachefsHelpers.CACHE_GROUP].includes(options.group)) {
+      throw new Error(`Unsupported device group "${options.group}". Supported: ${BcachefsHelpers.DATA_GROUP}, ${BcachefsHelpers.CACHE_GROUP}`);
+    }
+
     const group = options.group === BcachefsHelpers.CACHE_GROUP
       ? BcachefsHelpers.CACHE_GROUP
       : BcachefsHelpers.DATA_GROUP;
 
     const cacheMode = BcachefsHelpers.CACHE_MODES[pool.config?.cache_mode];
-    const durability = group === BcachefsHelpers.CACHE_GROUP && cacheMode
-      ? cacheMode.ssd_durability
-      : 1;
+    if (group === BcachefsHelpers.CACHE_GROUP && !cacheMode) {
+      throw new Error('The pool has no cache mode configured, so ssd devices cannot be added. Use group hdd to add data capacity.');
+    }
+
+    const durability = group === BcachefsHelpers.CACHE_GROUP ? cacheMode.ssd_durability : 1;
 
     const strategy = this._getDeviceStrategy(pool);
     let nextSlot = Math.max(0, ...pool.data_devices.map(d => parseInt(d.slot))) + 1;
@@ -3837,6 +3855,9 @@ class PoolsService {
     this._lockBcachefsDeviceOperation(pool, 'device addition');
 
     try {
+      // Reject pool members and mounted devices before parted wipes them
+      await this._assertDevicesUnused(newDevices);
+
       reservedDisks = await this._reserveDisks(newDevices);
 
       for (const device of newDevices) {
@@ -5190,6 +5211,11 @@ class PoolsService {
       const mountStatus = await this._isDeviceMounted(device);
       if (mountStatus.isMounted) {
         throw new Error(`Device ${device} is already mounted at ${mountStatus.mountPoint}`);
+      }
+
+      // Reject pool members and mounted devices before parted wipes them; ZRAM has no disk state to protect
+      if (!this._isZramDevice(device)) {
+        await this._assertDevicesUnused([device]);
       }
 
       // Determine the physical device to work with
@@ -7674,6 +7700,86 @@ class PoolsService {
   }
 
   /**
+   * Validate and apply bcachefs specific configuration updates
+   * Filesystem options are persisted on the running filesystem with bcachefs set-fs-option,
+   * so stored config and superblock cannot drift apart. Options fixed at format time are rejected.
+   * @param {Object} pool - Pool object
+   * @param {Object} configUpdates - Requested config updates
+   * @private
+   */
+  async _applyBcachefsConfigUpdates(pool, configUpdates) {
+    const config = pool.config || {};
+
+    for (const key of ['cache_mode', 'encrypted']) {
+      if (configUpdates[key] !== undefined && configUpdates[key] !== config[key]) {
+        throw new Error(`${key} cannot be changed after the pool was created`);
+      }
+    }
+
+    const optionArgs = [];
+
+    for (const key of ['compression', 'background_compression']) {
+      if (configUpdates[key] === undefined) continue;
+      if (!BcachefsHelpers.COMPRESSION_TYPES.includes(configUpdates[key])) {
+        throw new Error(`Unsupported ${key}: ${configUpdates[key]}. Supported: ${BcachefsHelpers.COMPRESSION_TYPES.join(', ')}`);
+      }
+      if (configUpdates[key] !== config[key]) {
+        optionArgs.push(`--${key}=${configUpdates[key]}`);
+      }
+    }
+
+    const durableCount = (pool.data_devices || []).filter(d => (d.durability ?? 1) > 0).length;
+    for (const key of ['data_replicas', 'metadata_replicas']) {
+      if (configUpdates[key] === undefined) continue;
+      const value = parseInt(configUpdates[key], 10);
+      if (!Number.isInteger(value) || value < 1) {
+        throw new Error(`${key} must be a positive integer`);
+      }
+      if (value > durableCount) {
+        throw new Error(`${key}=${value} exceeds the ${durableCount} device(s) with durability greater than 0`);
+      }
+      configUpdates[key] = value;
+      if (value !== config[key]) {
+        optionArgs.push(`--${key}=${value}`);
+      }
+    }
+
+    if (configUpdates.erasure_code !== undefined) {
+      if (typeof configUpdates.erasure_code !== 'boolean') {
+        throw new Error('erasure_code must be a boolean');
+      }
+      if (configUpdates.erasure_code !== (config.erasure_code === true)) {
+        optionArgs.push(`--erasure_code=${configUpdates.erasure_code}`);
+      }
+    }
+
+    const erasureEnabled = configUpdates.erasure_code !== undefined ? configUpdates.erasure_code : config.erasure_code === true;
+    const dataReplicas = configUpdates.data_replicas !== undefined ? parseInt(configUpdates.data_replicas, 10) : (parseInt(config.data_replicas) || 1);
+    if (erasureEnabled) {
+      if (dataReplicas < 2 || dataReplicas > 3) {
+        throw new Error('Erasure coding requires data_replicas of 2 (single parity) or 3 (double parity)');
+      }
+      // Reed-Solomon needs one failure domain per parity block on top of the data blocks
+      if (durableCount < dataReplicas + 1) {
+        throw new Error(`Erasure coding with data_replicas=${dataReplicas} requires at least ${dataReplicas + 1} devices with durability greater than 0`);
+      }
+    }
+
+    if (optionArgs.length === 0) return;
+
+    const mountPoint = path.join(this.mountBasePath, pool.name);
+    if (!await this._isMounted(mountPoint)) {
+      throw new Error('bcachefs pool must be mounted to change filesystem options');
+    }
+
+    try {
+      await execPromise(`bcachefs set-fs-option ${mountPoint} ${optionArgs.join(' ')}`);
+    } catch (error) {
+      throw new Error(`Failed to apply bcachefs options: ${error.message}`);
+    }
+  }
+
+  /**
    * Update a pool's configuration
    * @param {string} poolId - Pool ID
    * @param {Object} configUpdates - Configuration updates to apply (supports dot-notation)
@@ -7693,6 +7799,11 @@ class PoolsService {
       // Ensure config object exists
       if (!pool.config) {
         pool.config = {};
+      }
+
+      // bcachefs options must stay consistent with the filesystem superblock
+      if (pool.type === 'bcachefs') {
+        await this._applyBcachefsConfigUpdates(pool, configUpdates);
       }
 
       // Capture whether usage monitoring was active before this update, so we
@@ -8509,6 +8620,9 @@ class PoolsService {
       if (newDeviceMountStatus.isMounted) {
         throw new Error(`New device ${newDevice} is already mounted at ${newDeviceMountStatus.mountPoint}. Please unmount it first before replacing.`);
       }
+
+      // Reject pool members and mounted devices before parted wipes them
+      await this._assertDevicesUnused([newDevice]);
 
       // Handle different pool types
       if (pool.type === 'btrfs') {

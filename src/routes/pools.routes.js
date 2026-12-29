@@ -787,6 +787,11 @@ router.patch('/:id/comment', checkRole(['admin']), async (req, res) => {
  *       **Supports dot-notation for nested properties:**
  *       - Direct: `{ "unclean_check": false }`
  *       - Nested: `{ "sync.enabled": true, "sync.schedule": "0 5 * * *" }`
+ *
+ *       **bcachefs pools:** `compression`, `background_compression`, `data_replicas`,
+ *       `metadata_replicas` and `erasure_code` are validated and applied to the running
+ *       filesystem with `bcachefs set-fs-option`, so the pool must be mounted to change them.
+ *       `cache_mode` and `encrypted` cannot be changed after the pool was created.
  *     tags: [Pools]
  *     security:
  *       - bearerAuth: []
@@ -2539,7 +2544,7 @@ router.delete('/:id', checkRole(['admin']), async (req, res) => {
  *                 type: string
  *                 enum: [hdd, ssd]
  *                 default: hdd
- *                 description: bcachefs only - device group, hdd adds data capacity, ssd adds cache
+ *                 description: bcachefs only - device group, hdd adds data capacity, ssd adds cache and requires the pool to have been created with a cache mode
  *                 example: hdd
  *     responses:
  *       200:
@@ -3173,7 +3178,7 @@ router.post('/:id/devices/remove', checkRole(['admin']), async (req, res) => {
  *                 type: string
  *                 enum: [hdd, ssd]
  *                 default: hdd
- *                 description: bcachefs only - device group, hdd adds data capacity, ssd adds cache
+ *                 description: bcachefs only - device group, hdd adds data capacity, ssd adds cache and requires the pool to have been created with a cache mode
  *                 example: hdd
  *     responses:
  *       200:

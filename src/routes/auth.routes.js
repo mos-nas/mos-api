@@ -329,7 +329,7 @@ router.post('/login', loginRateLimiter, async (req, res) => {
     const result = await userService.authenticate(username, password);
     // Only reset counters after a fully successful login - an MFA-pending login keeps counting
     if (!result.mfa_required) {
-      resetUserAttempts(username, result.user && result.user.id);
+      resetUserAttempts(username, result.user && result.user.id, req.headers['x-real-ip'] || req.ip);
     }
     res.json(result);
   } catch (error) {
@@ -416,7 +416,7 @@ router.post('/mfa', mfaRateLimiter, async (req, res) => {
     }
 
     const result = await userService.verifyMfa(mfa_token, code);
-    resetUserAttempts(result.user.username, result.user.id);
+    resetUserAttempts(result.user.username, result.user.id, req.headers['x-real-ip'] || req.ip);
     res.json(result);
   } catch (error) {
     res.status(401).json({ error: error.message });
