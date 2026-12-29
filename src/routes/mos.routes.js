@@ -8151,6 +8151,45 @@ router.get('/sensors', async (req, res) => {
 
 /**
  * @swagger
+ * /mos/sensors/detected:
+ *   get:
+ *     summary: Get suggested sensor mappings
+ *     description: Proposes type, unit and name for CPU temperature, drive temperatures and turning fans that have no sensor yet. Nothing is created; add suggestions with POST /mos/sensors.
+ *     tags: [MOS]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Suggestions retrieved successfully
+ *         content:
+ *           application/json:
+ *             example:
+ *               suggestions:
+ *                 - source: "nct6798-isa-02a0.fan2.fan2_input"
+ *                   chip: "nct6798-isa-02a0"
+ *                   feature: "fan2"
+ *                   type: "fan"
+ *                   subtype: "speed"
+ *                   unit: "rpm"
+ *                   name: "Fan 2"
+ *                   value: 1488
+ *       401:
+ *         description: Not authenticated
+ *       403:
+ *         description: Admin permission required
+ *       500:
+ *         description: Server error
+ */
+router.get('/sensors/detected', checkRole(['admin']), async (req, res) => {
+  try {
+    res.json(await mosService.getSensorSuggestions());
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
+ * @swagger
  * /mos/sensors/unmapped:
  *   get:
  *     summary: Get unmapped sensors
