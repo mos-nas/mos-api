@@ -2140,17 +2140,18 @@ class PoolsService {
       if (!isRunning) {
         const { stdout } = await execPromise(`btrfs scrub status ${this._btrfsScrubMonitor.mountPoint} 2>/dev/null || echo ""`);
 
-        // Parse error summary: "Error summary:    no errors found" or "Error summary:    X errors found"
-        const errorSummaryMatch = stdout.match(/Error summary:\s*(\d+)\s+errors found/);
-        const errors = errorSummaryMatch ? parseInt(errorSummaryMatch[1]) : 0;
+        // btrfs-progs prints "Error summary:    no errors found", or the kinds found, ex. "Error summary:    csum=2"
+        const summary = stdout.match(/Error summary:[ \t]+(.+)/)?.[1].trim();
+        const errors = summary && summary !== 'no errors found' ? summary : '';
 
-        if (errors > 0) {
-          sendNotification('BTRFS', `BTRFS scrub completed for pool ${this._btrfsScrubMonitor.poolName} with ${errors} error(s)`, 'alert').catch(err => console.warn(`Failed to send BTRFS scrub completion notification: ${err.message}`));
+        if (errors) {
+          const lost = stdout.match(/Uncorrectable:\s+(\d+)/)?.[1];
+          sendNotification('BTRFS', `BTRFS scrub completed for pool ${this._btrfsScrubMonitor.poolName} with errors: ${errors}${lost ? `, ${lost} uncorrectable` : ''}`, 'alert').catch(err => console.warn(`Failed to send BTRFS scrub completion notification: ${err.message}`));
         } else {
           sendNotification('BTRFS', `BTRFS scrub completed successfully for pool ${this._btrfsScrubMonitor.poolName} - no errors found`, 'normal').catch(err => console.warn(`Failed to send BTRFS scrub completion notification: ${err.message}`));
         }
 
-        console.log(`BTRFS scrub completed for pool ${this._btrfsScrubMonitor.poolName}${errors > 0 ? ` with ${errors} errors` : ' - no errors'}`);
+        console.log(`BTRFS scrub completed for pool ${this._btrfsScrubMonitor.poolName}${errors ? ` with errors: ${errors}` : ' - no errors'}`);
         this._stopBtrfsScrubMonitor();
       }
     } catch (error) {
