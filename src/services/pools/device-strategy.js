@@ -152,8 +152,12 @@ class LuksDeviceStrategy extends DeviceStrategy {
     // Check if devices are already LUKS encrypted or need encryption
     const isCreatingNewPool = !pool.id;
 
+    // luksFormat destroys whatever is on the device, so it needs an explicit format: true.
+    // A missing format is handled like format: false, as in the rest of the pool code
+    const isFormatRequested = options.format === true;
+
     // Import mode requires a passphrase or existing keyfile to open LUKS devices
-    if (options.format === false && (!passphrase || passphrase.trim() === '')) {
+    if (!isFormatRequested && (!passphrase || passphrase.trim() === '')) {
       const keyfilePath = path.join(this.luksKeyDir, `${poolName}.key`);
       const hasKeyfile = await fs.access(keyfilePath).then(() => true, () => false);
       if (!hasKeyfile) {
@@ -163,7 +167,7 @@ class LuksDeviceStrategy extends DeviceStrategy {
 
     // Encrypting a new member with a key the rest of the pool does not know would only fail
     // on the next mount, so the passphrase is checked against an existing member up front
-    if (!isCreatingNewPool && options.format !== false) {
+    if (!isCreatingNewPool && isFormatRequested) {
       await this.poolsService._assertLuksPassphraseMatchesPool(pool, passphrase, devices);
     }
 
@@ -181,12 +185,9 @@ class LuksDeviceStrategy extends DeviceStrategy {
         const deviceInfo = await this.poolsService.checkDeviceFilesystem(device);
         const isAlreadyLuks = deviceInfo.isFormatted && deviceInfo.filesystem === 'crypto_LUKS';
 
-        // Calculate shouldEncrypt per device (must be inside loop to use current options.config)
-        const shouldEncrypt = options.config?.encrypted && options.format !== false;
-
         let mappedDevice;
 
-        if (isAlreadyLuks && options.format === false) {
+        if (isAlreadyLuks && !isFormatRequested) {
           // Device is already LUKS - open it without reformatting
           console.log(`Device ${device} is already LUKS encrypted, opening...`);
           const luksDevices = await this.poolsService._openLuksDevicesWithSlots(
@@ -197,9 +198,9 @@ class LuksDeviceStrategy extends DeviceStrategy {
             options.isParity
           );
           mappedDevice = luksDevices[0].mappedDevice;
-        } else if (shouldEncrypt || (isAlreadyLuks && options.format === true)) {
+        } else if (isFormatRequested && (options.config?.encrypted || isAlreadyLuks)) {
           // Need to encrypt (or re-encrypt) and open
-          if (isAlreadyLuks && options.format === true) {
+          if (isAlreadyLuks) {
             console.log(`Device ${device} is already LUKS encrypted, re-encrypting with format=true`);
           } else {
             console.log(`Setting up LUKS encryption on device ${device}`);
@@ -224,7 +225,7 @@ class LuksDeviceStrategy extends DeviceStrategy {
           );
           mappedDevice = luksDevices[0].mappedDevice;
         } else {
-          throw new Error(`Device ${device} encryption state mismatch`);
+          throw new Error(`Device ${device} encryption state mismatch: it is not LUKS encrypted. Use format: true to encrypt it, all data on it will be lost.`);
         }
 
         preparedDevices.push({
