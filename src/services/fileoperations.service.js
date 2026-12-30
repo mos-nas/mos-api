@@ -1,7 +1,6 @@
 const { spawn } = require('child_process');
 const { execFile } = require('child_process');
 const util = require('util');
-// no shell: paths are user data, and a name may hold $( ) or quotes
 const execFilePromise = util.promisify(execFile);
 const fs = require('fs').promises;
 const path = require('path');
