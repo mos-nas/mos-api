@@ -2932,7 +2932,9 @@ class MosService {
           try {
             await fs.access(devicePath);
           } catch {
-            // No /device symlink means it's virtual (e.g., bridges, bonds)
+            const own = await fs.readdir(path.join(netDir, name));
+            if (own.some(e => e === 'bridge' || e === 'bonding' || e === 'tun_flags' || e.startsWith('lower_'))) continue;
+
             // Exception: some embedded NICs may not have /device, check type
             const typePath = path.join(netDir, name, 'type');
             try {
@@ -3102,7 +3104,8 @@ class MosService {
         if (iface.mac) {
           const macLower = iface.mac.toLowerCase();
           configuredMacs.add(macLower);
-          const detectedIface = detectedMacs.get(macLower);
+          const detectedIface = detected.find(d => d.name === iface.name && d.mac.toLowerCase() === macLower)
+            || detectedMacs.get(macLower);
 
           if (detectedIface) {
             // MAC found in system — update kernel name if changed
