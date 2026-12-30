@@ -1,9 +1,10 @@
 const fs = require('fs').promises;
 const path = require('path');
 const net = require('net');
-const { exec } = require('child_process');
+const { exec, execFile } = require('child_process');
 const util = require('util');
 const execPromise = util.promisify(exec);
+const execFilePromise = util.promisify(execFile);
 const crypto = require('crypto');
 const axios = require('axios');
 const PoolsService = require('./pools.service');
@@ -7216,8 +7217,8 @@ lxc.net.0.hwaddr = 00:16:3e:xx:xx:xx
       throw new Error('Path is not a directory');
     }
 
-    const { stdout } = await execPromise(`du -sb "${resolvedPath}" | cut -f1`);
-    const sizeBytes = parseInt(stdout.trim(), 10);
+    const { stdout } = await execFilePromise('du', ['-sb', '--', resolvedPath]);
+    const sizeBytes = parseInt(stdout.trim().split('\t')[0], 10);
 
     return {
       path: resolvedPath,
@@ -7997,10 +7998,10 @@ lxc.net.0.hwaddr = 00:16:3e:xx:xx:xx
       await fs.writeFile(filePath, content, 'utf8');
 
       // Set ownership (chown)
-      await execPromise(`chown ${user}:${group} "${filePath}"`);
+      await execFilePromise('chown', [`${user}:${group}`, '--', filePath]);
 
       // Set permissions (chmod)
-      await execPromise(`chmod ${permissions} "${filePath}"`);
+      await execFilePromise('chmod', [permissions, '--', filePath]);
 
       return {
         success: true,
@@ -8048,10 +8049,10 @@ lxc.net.0.hwaddr = 00:16:3e:xx:xx:xx
       await fs.mkdir(folderPath, { recursive: true });
 
       // Set ownership (chown)
-      await execPromise(`chown ${user}:${group} "${folderPath}"`);
+      await execFilePromise('chown', [`${user}:${group}`, '--', folderPath]);
 
       // Set permissions (chmod)
-      await execPromise(`chmod ${permissions} "${folderPath}"`);
+      await execFilePromise('chmod', [permissions, '--', folderPath]);
 
       return {
         success: true,
@@ -8141,10 +8142,10 @@ lxc.net.0.hwaddr = 00:16:3e:xx:xx:xx
       }
 
       // Change ownership for each path
-      const recursiveFlag = recursive ? '-R ' : '';
+      const recursiveFlag = recursive ? ['-R'] : [];
       for (const p of paths) {
         try {
-          await execPromise(`chown ${recursiveFlag}${user}:${group} "${p}"`);
+          await execFilePromise('chown', [...recursiveFlag, `${user}:${group}`, '--', p]);
         } catch (error) {
           throw new Error(`Failed to change ownership of ${p}: ${error.message}`);
         }
@@ -8202,10 +8203,10 @@ lxc.net.0.hwaddr = 00:16:3e:xx:xx:xx
       }
 
       // Change permissions for each path
-      const recursiveFlag = recursive ? '-R ' : '';
+      const recursiveFlag = recursive ? ['-R'] : [];
       for (const p of paths) {
         try {
-          await execPromise(`chmod ${recursiveFlag}${permissions} "${p}"`);
+          await execFilePromise('chmod', [...recursiveFlag, permissions, '--', p]);
         } catch (error) {
           throw new Error(`Failed to change permissions of ${p}: ${error.message}`);
         }
