@@ -7,7 +7,7 @@ const mosService = require('../services/mos.service');
 const zramService = require('../services/zram.service');
 const swapService = require('../services/swap.service');
 const pluginsService = require('../services/plugins.service');
-const { checkRole } = require('../middleware/auth.middleware');
+const { checkRole, requireWriteAccess } = require('../middleware/auth.middleware');
 const { isValidationError } = require('../utils/validation');
 
 /**
@@ -2837,7 +2837,7 @@ router.post('/settings/system/auto_update/cancel', async (req, res) => {
  * /mos/settings/notifications/providers:
  *   get:
  *     summary: Get all notification providers
- *     description: Retrieve all notification provider configurations (admin only)
+ *     description: Retrieve all notification provider configurations (admin only). Provider configs contain credentials, so restricted API tokens need 'mos' write access.
  *     tags: [MOS]
  *     security:
  *       - bearerAuth: []
@@ -2941,7 +2941,7 @@ router.post('/settings/system/auto_update/cancel', async (req, res) => {
  * /mos/settings/notifications/providers/{name}:
  *   get:
  *     summary: Get a single notification provider
- *     description: Retrieve a specific notification provider configuration by name (admin only)
+ *     description: Retrieve a specific notification provider configuration by name (admin only). Provider configs contain credentials, so restricted API tokens need 'mos' write access.
  *     tags: [MOS]
  *     security:
  *       - bearerAuth: []
@@ -3089,7 +3089,7 @@ router.post('/settings/system/auto_update/cancel', async (req, res) => {
  */
 
 // GET: List all notification providers
-router.get('/settings/notifications/providers', async (req, res) => {
+router.get('/settings/notifications/providers', requireWriteAccess, async (req, res) => {
   try {
     const providers = await mosService.getNotificationProviders();
     res.json(providers);
@@ -3099,7 +3099,7 @@ router.get('/settings/notifications/providers', async (req, res) => {
 });
 
 // GET: Get single notification provider
-router.get('/settings/notifications/providers/:name', async (req, res) => {
+router.get('/settings/notifications/providers/:name', requireWriteAccess, async (req, res) => {
   try {
     const provider = await mosService.getNotificationProvider(req.params.name);
     res.json(provider);
@@ -3174,7 +3174,7 @@ router.delete('/settings/notifications/providers/:name', async (req, res) => {
  * /mos/settings/notifications/email:
  *   get:
  *     summary: Get email notification provider config
- *     description: Retrieve the email notification provider configuration (admin only)
+ *     description: Retrieve the email notification provider configuration (admin only). The config contains SMTP credentials, so restricted API tokens need 'mos' write access.
  *     tags: [MOS]
  *     security:
  *       - bearerAuth: []
@@ -3294,7 +3294,7 @@ router.delete('/settings/notifications/providers/:name', async (req, res) => {
  */
 
 // GET: Read email provider config
-router.get('/settings/notifications/email', async (req, res) => {
+router.get('/settings/notifications/email', requireWriteAccess, async (req, res) => {
   try {
     const config = await mosService.getEmailProvider();
     res.json(config);
@@ -5686,7 +5686,7 @@ router.post('/installtodisk', async (req, res) => {
  * /mos/readfile:
  *   get:
  *     summary: Read a file from the filesystem
- *     description: Read the content of any file on the filesystem
+ *     description: Read the content of any file on the filesystem. Files may contain secrets (boot token, JWT secret), so restricted API tokens need 'mos' write access.
  *     tags: [MOS]
  *     security:
  *       - bearerAuth: []
@@ -5753,7 +5753,7 @@ router.post('/installtodisk', async (req, res) => {
  */
 
 // GET: Read a file from the filesystem
-router.get('/readfile', checkRole(['admin']), async (req, res) => {
+router.get('/readfile', checkRole(['admin']), requireWriteAccess, async (req, res) => {
   try {
     const { path } = req.query;
 
@@ -7533,6 +7533,8 @@ router.delete('/fsnavigator/bookmarks', async (req, res) => {
  *       Downloads a file as a binary stream. Supports any file type and size.
  *       The file is streamed directly without loading it entirely into memory.
  *       Use the filesystem navigator (`GET /mos/fsnavigator`) to browse available files.
+ *       Files may contain secrets (boot token, JWT secret), so restricted API tokens
+ *       need 'mos' write access.
  *     tags: [MOS]
  *     security:
  *       - bearerAuth: []
@@ -7605,7 +7607,7 @@ router.delete('/fsnavigator/bookmarks', async (req, res) => {
  */
 
 // GET: Download a file from the filesystem as binary stream
-router.get('/download', checkRole(['admin']), async (req, res) => {
+router.get('/download', checkRole(['admin']), requireWriteAccess, async (req, res) => {
   try {
     const filePath = req.query.path;
 
@@ -8804,7 +8806,7 @@ router.delete('/sensors/:id', checkRole(['admin']), async (req, res) => {
  * /mos/tokens:
  *   get:
  *     summary: Get all tokens
- *     description: Retrieve all tokens (github, dockerhub, etc.) decrypted from /boot/config/system/tokens.json (admin only)
+ *     description: Retrieve all tokens (github, dockerhub, etc.) decrypted from /boot/config/system/tokens.json (admin only). Tokens are credentials, so restricted API tokens need 'mos' write access.
  *     tags: [MOS]
  *     security:
  *       - bearerAuth: []
@@ -8900,7 +8902,7 @@ router.delete('/sensors/:id', checkRole(['admin']), async (req, res) => {
  */
 
 // GET: Read all tokens
-router.get('/tokens', checkRole(['admin']), async (req, res) => {
+router.get('/tokens', checkRole(['admin']), requireWriteAccess, async (req, res) => {
   try {
     const result = await mosService.getTokens();
     res.json(result);

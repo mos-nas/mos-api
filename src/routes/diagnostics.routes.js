@@ -2,7 +2,7 @@ const express = require('express');
 const path = require('path');
 const router = express.Router();
 const diagnosticsService = require('../services/diagnostics.service');
-const { checkRole } = require('../middleware/auth.middleware');
+const { checkRole, requireWriteAccess } = require('../middleware/auth.middleware');
 
 /**
  * @swagger
@@ -17,6 +17,8 @@ const { checkRole } = require('../middleware/auth.middleware');
  *       Sensitive lines (passwords, secrets, tokens) are replaced with
  *       [REMOVED] by default, use sanitize=false to get raw content.
  *       If individual collectors fail, their errors are logged in errors.txt.
+ *       The bundle may contain credentials, so restricted API tokens need
+ *       'mos' write access.
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -44,7 +46,7 @@ const { checkRole } = require('../middleware/auth.middleware');
  *                 error:
  *                   type: string
  */
-router.get('/', checkRole(['admin']), async (req, res) => {
+router.get('/', checkRole(['admin']), requireWriteAccess, async (req, res) => {
   let tempDir = null;
 
   try {
