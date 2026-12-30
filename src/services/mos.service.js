@@ -13,6 +13,7 @@ const systemService = require('./system.service');
 const swapService = require('./swap.service');
 const { SUPPORTER_PUBLIC_KEY } = require('../config/supporter');
 const { isValidationError } = require('../utils/validation');
+const { suggestSensors } = require('../utils/sensorSuggestions');
 const llmModule = require('../routes/llm.routes');
 
 const AUTO_UPDATE_CANCEL_FILE = '/var/mos/auto_update_canceled';
@@ -154,7 +155,9 @@ class MosService {
    * @private
    */
   _generateSensorId() {
-    return Date.now().toString();
+    // Several sensors of one request are created within the same millisecond
+    this._lastSensorId = Math.max(Date.now(), (this._lastSensorId || 0) + 1);
+    return this._lastSensorId.toString();
   }
 
   /**
@@ -626,6 +629,26 @@ class MosService {
         });
     }
     return result;
+  }
+
+  /**
+   * Proposed sensor mappings for readings that have none yet
+   * GET /mos/sensors/detected
+   * @returns {Promise<Object>} { suggestions }
+   */
+  async getSensorSuggestions() {
+    const config = await this.loadSensorsConfig();
+    const mapped = this._getValidSensorTypes().flatMap(type => config[type] || []).map(sensor => sensor.source);
+
+    let raw = {};
+    try {
+      raw = await systemService.getSensors();
+    } catch (error) {
+      // "sensors -j" fails on a machine without any sensor
+      if (!error.message.includes('No sensors found')) throw error;
+    }
+
+    return { suggestions: suggestSensors(raw, mapped) };
   }
 
   /**
