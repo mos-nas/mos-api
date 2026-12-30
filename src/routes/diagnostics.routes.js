@@ -17,6 +17,8 @@ const { checkRole, requireWriteAccess } = require('../middleware/auth.middleware
  *       Sensitive lines (passwords, secrets, tokens) are replaced with
  *       [REMOVED] by default, use sanitize=false to get raw content.
  *       If individual collectors fail, their errors are logged in errors.txt.
+ *       The bundle may contain credentials, so restricted API tokens need
+ *       'mos' write access.
  *     security:
  *       - bearerAuth: []
  *     parameters:
