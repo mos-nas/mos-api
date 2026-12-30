@@ -1,7 +1,7 @@
 const { spawn } = require('child_process');
-const { exec } = require('child_process');
+const { execFile } = require('child_process');
 const util = require('util');
-const execPromise = util.promisify(exec);
+const execFilePromise = util.promisify(execFile);
 const fs = require('fs').promises;
 const path = require('path');
 const EventEmitter = require('events');
@@ -188,8 +188,7 @@ class FileOperationsService extends EventEmitter {
     this._emitUpdate(op.id);
 
     try {
-      const quoted = pendingSources.map(s => `"${s}"`).join(' ');
-      const { stdout } = await execPromise(`du -sb ${quoted}`);
+      const { stdout } = await execFilePromise('du', ['-sb', '--', ...pendingSources]);
       op.bytesTotal = stdout
         .split('\n')
         .reduce((sum, line) => sum + (parseInt(line.split('\t')[0], 10) || 0), 0);
@@ -200,8 +199,8 @@ class FileOperationsService extends EventEmitter {
     // Check disk space
     if (op.bytesTotal > 0) {
       try {
-        const { stdout } = await execPromise(`df -B1 --output=avail "${op.destination}" | tail -1`);
-        const available = parseInt(stdout.trim(), 10);
+        const { stdout } = await execFilePromise('df', ['-B1', '--output=avail', '--', op.destination]);
+        const available = parseInt(stdout.trim().split('\n').pop(), 10);
         if (available > 0 && available < op.bytesTotal) {
           const disksService = require('./disks.service');
           throw new Error(
@@ -386,7 +385,7 @@ class FileOperationsService extends EventEmitter {
   async _cleanupEmptyDirs(dirPath) {
     try {
       // Use find to remove empty directories bottom-up
-      await execPromise(`find "${dirPath}" -type d -empty -delete 2>/dev/null`);
+      await execFilePromise('find', [dirPath, '-type', 'd', '-empty', '-delete']);
       // Try to remove the source directory itself if empty
       try {
         await fs.rmdir(dirPath);
