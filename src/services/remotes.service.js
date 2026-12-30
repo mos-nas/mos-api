@@ -698,7 +698,7 @@ class RemotesService {
 
       // Try to remove share directory (only works if empty)
       try {
-        await execPromise(`rmdir "${sharePath}" 2>/dev/null`);
+        await fs.rmdir(sharePath);
         console.log(`Removed empty share directory: ${sharePath}`);
       } catch (error) {
         // Directory not empty or doesn't exist - that's fine
@@ -706,11 +706,11 @@ class RemotesService {
 
       // Check if server directory is now empty and remove it
       try {
-        const { stdout } = await execPromise(`ls -A "${serverPath}" 2>/dev/null | wc -l`);
-        const fileCount = parseInt(stdout.trim());
+        const entries = await fs.readdir(serverPath);
+        const fileCount = entries.length;
 
         if (fileCount === 0) {
-          await execPromise(`rmdir "${serverPath}" 2>/dev/null`);
+          await fs.rmdir(serverPath);
           console.log(`Removed empty server directory: ${serverPath}`);
         }
       } catch (error) {
