@@ -163,6 +163,10 @@ const { loginRateLimiter, mfaRateLimiter, resetUserAttempts } = require('../midd
  *         resources (auth, users) which are always blocked for readonly tokens.
  *         'custom' = per-resource levels (none/read/write); unlisted resources default
  *         to 'none'. Sensitive resources can be granted explicitly in custom mode.
+ *         Exception: routes exposing arbitrary file contents or stored credentials
+ *         (mos readfile and download, tokens, notification email and provider configs,
+ *         mos diag) require 'write' even for GET requests, because such reads could
+ *         leak the boot token or JWT secret and grant full admin access.
  *       properties:
  *         mode:
  *           type: string
