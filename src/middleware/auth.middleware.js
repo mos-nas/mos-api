@@ -175,9 +175,17 @@ const checkRole = (roles) => {
   };
 };
 
+const requireWriteAccess = (req, res, next) => {
+  if (req.user?.isAdminToken && !isActionAllowed(req.user.permissions, deriveResource(req), 'write')) {
+    return res.status(403).json({ error: 'Access denied. This token cannot read files or credentials.' });
+  }
+  next();
+};
+
 module.exports = {
   authenticateToken,
   checkRole,
+  requireWriteAccess,
   getBootToken,
   deriveResource,
   deriveAction,

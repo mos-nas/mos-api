@@ -7,7 +7,7 @@ const mosService = require('../services/mos.service');
 const zramService = require('../services/zram.service');
 const swapService = require('../services/swap.service');
 const pluginsService = require('../services/plugins.service');
-const { checkRole } = require('../middleware/auth.middleware');
+const { checkRole, requireWriteAccess } = require('../middleware/auth.middleware');
 const { isValidationError } = require('../utils/validation');
 
 /**
@@ -3089,7 +3089,7 @@ router.post('/settings/system/auto_update/cancel', async (req, res) => {
  */
 
 // GET: List all notification providers
-router.get('/settings/notifications/providers', async (req, res) => {
+router.get('/settings/notifications/providers', requireWriteAccess, async (req, res) => {
   try {
     const providers = await mosService.getNotificationProviders();
     res.json(providers);
@@ -3099,7 +3099,7 @@ router.get('/settings/notifications/providers', async (req, res) => {
 });
 
 // GET: Get single notification provider
-router.get('/settings/notifications/providers/:name', async (req, res) => {
+router.get('/settings/notifications/providers/:name', requireWriteAccess, async (req, res) => {
   try {
     const provider = await mosService.getNotificationProvider(req.params.name);
     res.json(provider);
@@ -3294,7 +3294,7 @@ router.delete('/settings/notifications/providers/:name', async (req, res) => {
  */
 
 // GET: Read email provider config
-router.get('/settings/notifications/email', async (req, res) => {
+router.get('/settings/notifications/email', requireWriteAccess, async (req, res) => {
   try {
     const config = await mosService.getEmailProvider();
     res.json(config);
@@ -5753,7 +5753,7 @@ router.post('/installtodisk', async (req, res) => {
  */
 
 // GET: Read a file from the filesystem
-router.get('/readfile', checkRole(['admin']), async (req, res) => {
+router.get('/readfile', checkRole(['admin']), requireWriteAccess, async (req, res) => {
   try {
     const { path } = req.query;
 
@@ -7605,7 +7605,7 @@ router.delete('/fsnavigator/bookmarks', async (req, res) => {
  */
 
 // GET: Download a file from the filesystem as binary stream
-router.get('/download', checkRole(['admin']), async (req, res) => {
+router.get('/download', checkRole(['admin']), requireWriteAccess, async (req, res) => {
   try {
     const filePath = req.query.path;
 
@@ -8900,7 +8900,7 @@ router.delete('/sensors/:id', checkRole(['admin']), async (req, res) => {
  */
 
 // GET: Read all tokens
-router.get('/tokens', checkRole(['admin']), async (req, res) => {
+router.get('/tokens', checkRole(['admin']), requireWriteAccess, async (req, res) => {
   try {
     const result = await mosService.getTokens();
     res.json(result);
