@@ -4,6 +4,10 @@
  */
 const fs = require('fs');
 
+// A suggestion is never made for an impossible reading
+const MAX_FAN_RPM = 50000;
+const MAX_TEMP_C = 110;
+
 // The model from sysfs, '' if unknown. A chip name ends in the drive's address (lm-sensors, lib/sysfs.c).
 function driveModel(chip) {
   const [driver, , host, hex] = [...chip.split('-'), ''];
@@ -50,7 +54,7 @@ function suggestSensors(raw, mappedSources = []) {
       for (const [key, value] of Object.entries(readings)) {
         const fan = /^fan\d+_input$/.test(key);
         if (!fan && !/^temp\d+_input$/.test(key)) continue;
-        if (typeof value !== 'number' || value <= 0 || value > (fan ? 50000 : 110)) continue;
+        if (typeof value !== 'number' || value <= 0 || value > (fan ? MAX_FAN_RPM : MAX_TEMP_C)) continue;
 
         const source = [chip, feature, key].map(escape).join('.');
         const name = fan ? feature.replace(/^fan(\d+)$/, 'Fan $1') : temperatureName(chip, feature, features);
