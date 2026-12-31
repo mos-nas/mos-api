@@ -41,6 +41,31 @@ const pluginsService = require('../services/plugins.service');
  *           type: string
  *           description: Plugin homepage URL
  *           example: ""
+ *         repository:
+ *           type: string
+ *           nullable: true
+ *           description: Repository the plugin was installed from
+ *           example: "https://github.com/username/my-plugin"
+ *         support:
+ *           type: string
+ *           nullable: true
+ *           description: Plugin support URL
+ *           example: "https://github.com/username/my-plugin/issues"
+ *         donate:
+ *           type: string
+ *           nullable: true
+ *           description: Donation URL
+ *           example: "https://paypal.me/username"
+ *         installed_at:
+ *           type: string
+ *           nullable: true
+ *           description: Installation time (ISO 8601)
+ *           example: "2026-01-01T12:00:00.000Z"
+ *         updated_at:
+ *           type: string
+ *           nullable: true
+ *           description: Time of the last update (ISO 8601)
+ *           example: "2026-01-02T12:00:00.000Z"
  *     PluginsResponse:
  *       type: object
  *       properties:
