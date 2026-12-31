@@ -175,11 +175,16 @@ const checkRole = (roles) => {
   };
 };
 
+// False only for tokens limited to read access on the requested resource
+const hasWriteAccess = (req) => {
+  return !req.user?.isAdminToken || isActionAllowed(req.user.permissions, deriveResource(req), 'write');
+};
+
 // Guards routes returning file contents or credentials (readfile, download, tokens,
 // notification configs, diag). Reading them would expose the boot token or JWT secret
 // and allow escalation to full admin, so GET requests need write access here too.
 const requireWriteAccess = (req, res, next) => {
-  if (req.user?.isAdminToken && !isActionAllowed(req.user.permissions, deriveResource(req), 'write')) {
+  if (!hasWriteAccess(req)) {
     return res.status(403).json({ error: 'Access denied. This token cannot read files or credentials.' });
   }
   next();
@@ -188,6 +193,7 @@ const requireWriteAccess = (req, res, next) => {
 module.exports = {
   authenticateToken,
   checkRole,
+  hasWriteAccess,
   requireWriteAccess,
   getBootToken,
   deriveResource,

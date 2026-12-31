@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const axios = require('axios');
-const { checkRole } = require('../middleware/auth.middleware');
+const { checkRole, hasWriteAccess } = require('../middleware/auth.middleware');
+const { maskTemplate, isDockerPathReadable, maskDockerResponse } = require('../utils/maskSecrets');
 const dockerService = require('../services/docker.service');
 const fs = require('fs');
 
@@ -1002,7 +1003,7 @@ router.get('/mos/templates', async (req, res) => {
  * /docker/mos/templates/{name}:
  *   get:
  *     summary: Get specific container template
- *     description: Retrieve a specific Docker container template, preferring installed over removed if both exist (admin only)
+ *     description: Retrieve a specific Docker container template, preferring installed over removed if both exist (admin only). Variables, labels and parameters are masked for tokens without write access.
  *     tags: [Docker]
  *     security:
  *       - bearerAuth: []
@@ -1109,7 +1110,7 @@ router.get('/mos/templates/:name', async (req, res) => {
     }
 
     const template = await dockerService.getTemplate(templateName, edit);
-    res.json(template);
+    res.json(hasWriteAccess(req) ? template : maskTemplate(template));
   } catch (error) {
     if (error.message.includes('not found')) {
       res.status(404).json({ error: error.message });
@@ -2503,7 +2504,7 @@ router.delete('/mos/unusedimages', async (req, res) => {
  * /docker/{path}:
  *   get:
  *     summary: Docker REST API Proxy (GET)
- *     description: Proxy requests to the Docker REST API via Unix socket (admin only)
+ *     description: Proxy requests to the Docker REST API via Unix socket (admin only). Tokens without write access can only read containers, images, networks, volumes and system information, credentials are masked.
  *     tags: [Docker]
  *     security:
  *       - bearerAuth: []
@@ -2667,11 +2668,22 @@ router.delete('/mos/unusedimages', async (req, res) => {
 
 // Proxy für Docker REST API
 router.use('/', checkRole('admin'), async (req, res) => {
+  const dockerUrl = `http://localhost${req.originalUrl.replace('/api/v1/docker', '')}`;
+  const dockerPath = new URL(dockerUrl).pathname;
+  const isRestricted = !hasWriteAccess(req);
+
+  if (isRestricted && !isDockerPathReadable(dockerPath)) {
+    return res.status(403).json({ error: 'Access denied. This token cannot read files or credentials.' });
+  }
+
   // Define variables outside try block so they're available in catch
-  const isStreamingEndpoint = req.originalUrl.includes('/logs') ||
-                             req.originalUrl.includes('/attach') ||
-                             req.originalUrl.includes('/exec') ||
-                             req.originalUrl.includes('/stats');
+  // Streams are passed through unmasked, restricted tokens only get container logs and stats
+  const isStreamingEndpoint = isRestricted
+    ? dockerPath.includes('/containers/') && (dockerPath.endsWith('/logs') || dockerPath.endsWith('/stats'))
+    : req.originalUrl.includes('/logs') ||
+      req.originalUrl.includes('/attach') ||
+      req.originalUrl.includes('/exec') ||
+      req.originalUrl.includes('/stats');
 
   const isContainerStateChange = req.method === 'POST' &&
                                 (req.originalUrl.includes('/start') ||
@@ -2685,7 +2697,7 @@ router.use('/', checkRole('admin'), async (req, res) => {
   try {
     const axiosConfig = {
       method: req.method,
-      url: `http://localhost${req.originalUrl.replace('/api/v1/docker', '')}`,
+      url: dockerUrl,
       headers: {
         'Content-Type': req.headers['content-type'] || 'application/json',
       },
@@ -2699,6 +2711,11 @@ router.use('/', checkRole('admin'), async (req, res) => {
     // Use Stream-Mode only for real Streaming Endpoints
     if (isStreamingEndpoint) {
       axiosConfig.responseType = 'stream';
+    }
+
+    // A redirect could leave the allowed paths
+    if (isRestricted) {
+      axiosConfig.maxRedirects = 0;
     }
 
     const response = await axios(axiosConfig);
@@ -2732,7 +2749,7 @@ router.use('/', checkRole('admin'), async (req, res) => {
       response.data.pipe(res);
     } else {
       // Normal JSON Response
-      let responseData = response.data;
+      let responseData = isRestricted ? maskDockerResponse(response.data) : response.data;
 
       // Wait for container state change if successful container operation
       if (isContainerStateChange && containerId && response.status >= 200 && response.status < 300) {

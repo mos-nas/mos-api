@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { checkRole, authenticateToken } = require('../middleware/auth.middleware');
+const { checkRole, authenticateToken, hasWriteAccess } = require('../middleware/auth.middleware');
+const { maskProxySettings } = require('../utils/maskSecrets');
 const systemService = require('../services/system.service');
 const mosService = require('../services/mos.service');
 
@@ -1117,7 +1118,7 @@ router.post('/power/shutdown', checkRole(['admin']), async (req, res) => {
  * /system/proxy:
  *   get:
  *     summary: Get proxy settings
- *     description: Retrieve current proxy configuration from /boot/config/system/proxy.json (admin only)
+ *     description: Retrieve current proxy configuration from /boot/config/system/proxy.json (admin only). Credentials are masked for tokens without write access.
  *     tags: [System]
  *     security:
  *       - bearerAuth: []
@@ -1181,7 +1182,7 @@ router.post('/power/shutdown', checkRole(['admin']), async (req, res) => {
 router.get('/proxy', checkRole(['admin']), async (req, res) => {
   try {
     const proxySettings = await systemService.getProxySettings();
-    res.json(proxySettings);
+    res.json(hasWriteAccess(req) ? proxySettings : maskProxySettings(proxySettings));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

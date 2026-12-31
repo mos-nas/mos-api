@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { checkRole } = require('../middleware/auth.middleware');
+const { checkRole, hasWriteAccess } = require('../middleware/auth.middleware');
+const { maskComposeStack } = require('../utils/maskSecrets');
 const dockerComposeService = require('../services/dockercompose.service');
 
 /**
@@ -144,7 +145,7 @@ router.get('/stacks', async (req, res) => {
  * /docker/mos/compose/stacks/{name}:
  *   get:
  *     summary: Get a specific compose stack
- *     description: Retrieve details of a specific Docker Compose stack (admin only)
+ *     description: Retrieve details of a specific Docker Compose stack (admin only). File contents are masked for tokens without write access.
  *     tags: [Docker Compose]
  *     security:
  *       - bearerAuth: []
@@ -199,7 +200,7 @@ router.get('/stacks/:name', async (req, res) => {
   try {
     const { name } = req.params;
     const stack = await dockerComposeService.getStack(name);
-    res.json(stack);
+    res.json(hasWriteAccess(req) ? stack : maskComposeStack(stack));
   } catch (error) {
     if (error.message.includes('not found')) {
       res.status(404).json({ error: error.message });
@@ -949,7 +950,7 @@ router.get('/templates', async (req, res) => {
  * /docker/mos/compose/templates/{name}:
  *   get:
  *     summary: Get specific compose template
- *     description: Retrieve a specific Docker Compose template, preferring installed over removed if both exist (admin only)
+ *     description: Retrieve a specific Docker Compose template, preferring installed over removed if both exist (admin only). File contents are masked for tokens without write access.
  *     tags: [Docker Compose]
  *     security:
  *       - bearerAuth: []
@@ -1033,7 +1034,7 @@ router.get('/templates/:name', async (req, res) => {
     }
 
     const template = await dockerComposeService.getTemplate(name, edit);
-    res.json(template);
+    res.json(hasWriteAccess(req) ? template : maskComposeStack(template));
   } catch (error) {
     if (error.message.includes('not found')) {
       res.status(404).json({ error: error.message });

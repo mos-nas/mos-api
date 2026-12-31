@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const nutService = require('../services/nut.service');
-const { checkRole } = require('../middleware/auth.middleware');
+const { checkRole, hasWriteAccess } = require('../middleware/auth.middleware');
+const { maskNutSettings } = require('../utils/maskSecrets');
 
 router.use(checkRole(['admin']));
 
@@ -148,7 +149,7 @@ router.use(checkRole(['admin']));
  * /nut/settings:
  *   get:
  *     summary: Get NUT settings
- *     description: Returns the full NUT configuration model, filled with defaults for missing fields (admin only).
+ *     description: Returns the full NUT configuration model, filled with defaults for missing fields (admin only). Passwords are masked for tokens without write access.
  *     tags: [NUT]
  *     security:
  *       - bearerAuth: []
@@ -181,7 +182,7 @@ router.use(checkRole(['admin']));
 router.get('/settings', async (req, res) => {
   try {
     const settings = await nutService.getSettings();
-    res.json(settings);
+    res.json(hasWriteAccess(req) ? settings : maskNutSettings(settings));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
