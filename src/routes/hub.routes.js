@@ -351,6 +351,15 @@ router.post('/update', async (req, res) => {
  *           type: boolean
  *           default: true
  *         description: Filter templates by system architecture (enabled by default). Set to false to show all architectures.
+ *       - in: query
+ *         name: other_lists
+ *         schema:
+ *           type: boolean
+ *           default: false
+ *         description: >
+ *           Adds `other_lists`: all entries of known repository lists that are not switched on which match the same
+ *           filters, each with `list` (the list's address). They have no `files` and no `icon`, and cannot be installed.
+ *           `other_lists_pending` is true while those lists are still being read.
  *     responses:
  *       200:
  *         description: Template index with results and count
@@ -407,7 +416,7 @@ router.post('/update', async (req, res) => {
  */
 router.get('/index', async (req, res) => {
   try {
-    const { search, category, type, sort, order, limit, skip, arch_filter } = req.query;
+    const { search, category, type, sort, order, limit, skip, arch_filter, other_lists } = req.query;
     const result = await hubService.getIndex({
       search,
       category,
@@ -416,7 +425,8 @@ router.get('/index', async (req, res) => {
       order,
       limit: limit ? parseInt(limit, 10) : undefined,
       skip: skip ? parseInt(skip, 10) : undefined,
-      arch_filter: arch_filter !== 'false'
+      arch_filter: arch_filter !== 'false',
+      other_lists: other_lists === 'true'
     });
     res.json(result);
   } catch (error) {

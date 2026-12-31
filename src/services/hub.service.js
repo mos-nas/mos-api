@@ -251,7 +251,9 @@ class HubService {
 
       // Refresh known repositories in the background when the hub is enabled
       if (hubEnabledTurnedOn) {
-        this.initKnownRepositories().catch(() => {});
+        this.initKnownRepositories()
+          .then(() => require('./hubotherlists.service').refresh(this))
+          .catch(() => {});
       }
 
       const { repositories, ...result } = current;
@@ -606,6 +608,7 @@ class HubService {
       await fs.rm(tempPath, { recursive: true, force: true });
       await fs.rm(reposPath, { recursive: true, force: true });
       await this._saveIndex();
+      require('./hubotherlists.service').refresh(this);
       return { success: [], failed: [], total: 0 };
     }
 
@@ -666,6 +669,7 @@ class HubService {
 
     // Build and save index after successful update
     await this._saveIndex();
+    require('./hubotherlists.service').refresh(this);
 
     return results;
   }
@@ -693,16 +697,17 @@ class HubService {
    * @returns {Promise<Object>} Object with results array and count
    */
   async getIndex(options = {}) {
-    const { search, category, type, sort, order = 'asc', limit, skip, arch_filter = true } = options;
+    const { search, category, type, sort, order = 'asc', limit, skip, arch_filter = true, other_lists, entries } = options;
 
     // Try to read cached index
     let indexData;
     try {
-      const data = await fs.readFile(this.indexPath, 'utf8');
-      indexData = JSON.parse(data);
+      const data = entries ? null : await fs.readFile(this.indexPath, 'utf8');
+      indexData = entries ? { results: entries } : JSON.parse(data);
     } catch {
       // No cached index, build fresh
-      indexData = await this.buildIndex({});
+      const none = other_lists && !(await this.getRepositories()).length;
+      indexData = none ? { results: [] } : await this.buildIndex({});
     }
 
     let filtered = indexData.results || [];
@@ -771,11 +776,20 @@ class HubService {
     await this._annotateInstalled(filtered);
 
     const config = await this._readConfig();
-    return {
+    const response = {
       results: filtered,
       page_entries: config.page_entries || 24,
       count: totalCount
     };
+    if (other_lists) {
+      const otherLists = require('./hubotherlists.service');
+      const { entries: unlisted, pending } = await otherLists.entries(this, indexData.results || []);
+      response.other_lists_pending = pending;
+      response.other_lists = (await this.getIndex({
+        ...options, other_lists: false, entries: unlisted, limit: undefined, skip: undefined
+      })).results;
+    }
+    return response;
   }
 
   /**
