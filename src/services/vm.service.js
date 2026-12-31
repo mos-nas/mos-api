@@ -1,4 +1,4 @@
-const { exec, spawn } = require('child_process');
+const { exec, execFile, spawn } = require('child_process');
 const util = require('util');
 const fsSync = require('fs');
 const fs = fsSync.promises;
@@ -7,6 +7,9 @@ const net = require('net');
 const https = require('https');
 const os = require('os');
 const execPromise = util.promisify(exec);
+const execFilePromise = util.promisify(execFile);
+// Run virsh without a shell so a crafted VM name cannot inject commands
+const virsh = (args) => execFilePromise('virsh', args);
 
 // Import mosService for VM settings
 let mosService = null;
@@ -538,7 +541,7 @@ class VmService {
         try {
           // Get autostart information
           try {
-            const { stdout: autostartStdout } = await execPromise(`virsh dominfo ${name}`);
+            const { stdout: autostartStdout } = await virsh(['dominfo', name]);
             const autostartLine = autostartStdout.split('\n').find(line => line.includes('Autostart:'));
             if (autostartLine) {
               vmInfo.autostart = autostartLine.includes('enable');
@@ -549,7 +552,7 @@ class VmService {
           }
 
           // Get disk information
-          const { stdout: diskStdout } = await execPromise(`virsh domblklist ${name}`);
+          const { stdout: diskStdout } = await virsh(['domblklist', name]);
           const diskLines = diskStdout.trim().split('\n').slice(2); // Skip header lines
 
           for (const line of diskLines) {
@@ -565,7 +568,7 @@ class VmService {
           // Get VNC port information if VM is running
           if (vmInfo.state === 'running') {
             try {
-              const { stdout: vncStdout } = await execPromise(`virsh vncdisplay ${name}`);
+              const { stdout: vncStdout } = await virsh(['vncdisplay', name]);
               const vncDisplay = vncStdout.trim();
               if (vncDisplay) {
                 // VNC display format is usually :0, :1, etc.
@@ -583,7 +586,7 @@ class VmService {
 
           // Check if XML was manually edited
           try {
-            const { stdout: xmlStdout } = await execPromise(`virsh dumpxml ${name}`);
+            const { stdout: xmlStdout } = await virsh(['dumpxml', name]);
             vmInfo.xmlEdited = this._isXmlManuallyEdited(xmlStdout);
           } catch (xmlError) {
             vmInfo.xmlEdited = false;
@@ -778,7 +781,7 @@ class VmService {
       for (const vm of results) {
         if (vm.state === 'running') {
           try {
-            const { stdout: vncStdout } = await execPromise(`virsh vncdisplay ${vm.name}`);
+            const { stdout: vncStdout } = await virsh(['vncdisplay', vm.name]);
             const vncDisplay = vncStdout.trim();
             if (vncDisplay) {
               const displayNumber = parseInt(vncDisplay.replace(':', ''), 10);
@@ -806,7 +809,7 @@ class VmService {
    */
   async startVm(vmName) {
     try {
-      await execPromise(`virsh start ${vmName}`);
+      await virsh(['start', vmName]);
       return { success: true, message: `VM ${vmName} started successfully` };
     } catch (error) {
       throw new Error(`Failed to start VM ${vmName}: ${error.message}`);
@@ -820,7 +823,7 @@ class VmService {
    */
   async stopVm(vmName) {
     try {
-      await execPromise(`virsh shutdown ${vmName}`);
+      await virsh(['shutdown', vmName]);
       return { success: true, message: `VM ${vmName} shutdown initiated` };
     } catch (error) {
       throw new Error(`Failed to stop VM ${vmName}: ${error.message}`);
@@ -834,7 +837,7 @@ class VmService {
    */
   async killVm(vmName) {
     try {
-      await execPromise(`virsh destroy ${vmName}`);
+      await virsh(['destroy', vmName]);
       return { success: true, message: `VM ${vmName} forcefully stopped` };
     } catch (error) {
       throw new Error(`Failed to kill VM ${vmName}: ${error.message}`);
@@ -848,7 +851,7 @@ class VmService {
    */
   async restartVm(vmName) {
     try {
-      await execPromise(`virsh reboot ${vmName}`);
+      await virsh(['reboot', vmName]);
       return { success: true, message: `VM ${vmName} restart initiated` };
     } catch (error) {
       throw new Error(`Failed to restart VM ${vmName}: ${error.message}`);
@@ -862,7 +865,7 @@ class VmService {
    */
   async resetVm(vmName) {
     try {
-      await execPromise(`virsh reset ${vmName}`);
+      await virsh(['reset', vmName]);
       return { success: true, message: `VM ${vmName} reset successfully` };
     } catch (error) {
       throw new Error(`Failed to reset VM ${vmName}: ${error.message}`);
@@ -876,7 +879,7 @@ class VmService {
    */
   async getAutostartStatus(vmName) {
     try {
-      const { stdout } = await execPromise(`virsh dominfo ${vmName}`);
+      const { stdout } = await virsh(['dominfo', vmName]);
       const autostartLine = stdout.split('\n').find(line => line.includes('Autostart:'));
       const autostart = autostartLine ? autostartLine.includes('enable') : false;
       return { vmName, autostart };
@@ -1664,11 +1667,11 @@ class VmService {
 
       try {
         // Use virsh to validate - this checks if libvirt would accept the XML
-        await execPromise(`virsh define --validate ${tempFile}`);
+        await virsh(['define', '--validate', tempFile]);
 
         // Always undefine the temporary VM
         try {
-          await execPromise(`virsh undefine ${tempVmName} --keep-nvram`);
+          await virsh(['undefine', tempVmName, '--keep-nvram']);
         } catch (e) {
           // Ignore undefine errors
         }
@@ -1742,7 +1745,7 @@ class VmService {
 
       try {
         // Define the VM using virsh
-        await execPromise(`virsh define ${xmlPath}`);
+        await virsh(['define', xmlPath]);
 
         // Add VM to index with icon and description from config
         let indexEntry = null;
@@ -1821,7 +1824,7 @@ class VmService {
       // Get VM UUID and disk paths before undefining
       let vmUuid = null;
       try {
-        const { stdout } = await execPromise(`virsh domuuid ${vmName}`);
+        const { stdout } = await virsh(['domuuid', vmName]);
         vmUuid = stdout.trim();
       } catch (e) {
         // Ignore - VM might not have UUID
@@ -1934,7 +1937,7 @@ class VmService {
    */
   async getVmXml(vmName) {
     try {
-      const { stdout } = await execPromise(`virsh dumpxml ${vmName}`);
+      const { stdout } = await virsh(['dumpxml', vmName]);
       return stdout;
     } catch (error) {
       throw new Error(`Failed to get VM XML: ${error.message}`);
@@ -1979,7 +1982,7 @@ class VmService {
       await fs.writeFile(tempFile, xmlWithMetadata, 'utf8');
 
       try {
-        await execPromise(`virsh define ${tempFile}`);
+        await virsh(['define', tempFile]);
 
         return {
           success: true,
@@ -2011,7 +2014,7 @@ class VmService {
     await fs.writeFile(tempFile, xml, 'utf8');
 
     try {
-      await execPromise(`virsh define ${tempFile}`);
+      await virsh(['define', tempFile]);
       return {
         success: true,
         message: `VM "${vmName}" configuration updated successfully`
