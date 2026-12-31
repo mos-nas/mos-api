@@ -896,10 +896,7 @@ class VmService {
    */
   async setAutostart(vmName, enabled) {
     try {
-      const command = enabled
-        ? `virsh autostart ${vmName}`
-        : `virsh autostart ${vmName} --disable`;
-      await execPromise(command);
+      await virsh(enabled ? ['autostart', vmName] : ['autostart', vmName, '--disable']);
       const status = enabled ? 'enabled' : 'disabled';
       return {
         success: true,
@@ -1835,18 +1832,8 @@ class VmService {
       const disksSkipped = [];
       let tpmRemoved = false;
 
-      // Build undefine command - NEVER use --remove-all-storage for safety
-      let undefineCmd = `virsh undefine ${vmName}`;
-
-      if (!removeNvram) {
-        // Keep NVRAM by default (important for TPM/UEFI VMs)
-        undefineCmd += ' --keep-nvram';
-      } else {
-        // Explicitly remove NVRAM
-        undefineCmd += ' --nvram';
-      }
-
-      await execPromise(undefineCmd);
+      // Keep NVRAM by default (important for TPM/UEFI VMs) - NEVER use --remove-all-storage for safety
+      await virsh(['undefine', vmName, removeNvram ? '--nvram' : '--keep-nvram']);
 
       // Remove swtpm TPM state if removeNvram is true and VM had a UUID
       if (removeNvram && vmUuid) {
