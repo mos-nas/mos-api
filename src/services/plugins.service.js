@@ -89,6 +89,16 @@ async function getPlugins() {
       }
       manifest.update_available = updateAvailable;
 
+      try {
+        const templatePath = path.join(PLUGINS_CONFIG_DIR, dir.name, 'template.json');
+        const template = JSON.parse(await fs.readFile(templatePath, 'utf8'));
+        for (const field of ['repository', 'homepage', 'support', 'donate', 'installed_at', 'updated_at']) {
+          manifest[field] = template[field] || (manifest[field] ?? null);
+        }
+      } catch {
+        // template.json doesn't exist, skip
+      }
+
       plugins.push(manifest);
     } catch (err) {
       // Skip plugins without valid manifest.json
